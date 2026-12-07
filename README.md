@@ -76,6 +76,33 @@ Ideas taken from positional play (Guardiola, Arteta) and De Zerbi's build-up, ap
   - `npm run midfield` measures, for each side: passes per spell of possession, the share of spells with 5 or more passes, line-breaking passes per 100 completed passes, receptions between the lines per 100, the man on the ball's open, forward and beyond-midfield options, up-back-through moves, passes lost in your own half, shots and goals.
   - In CPU-vs-CPU tests, the CPU playing your team receives between the lines a little more often and plays up-back-through more often. It also loses slightly more passes in its own half, and possessions are a little shorter.
 
+## Attackers off the ball: runs in behind, through balls, two up front (`npm run attack`)
+
+Measured over 30 CPU vs CPU matches (6 against each Rovers system, plus 6 with your side in a 4-4-2), before → after:
+
+| | before | after |
+|---|---|---|
+| Your through balls that reach the runner | 0 a match (every run was called off) | 2.5 a match (28% of 9.2 played), 1.9 received beyond their line |
+| Your shots / xG / goals a match | 3.1 / 0.6 / 1.0 | 4.3 / 1.0 / 2.0 |
+| Rovers' through balls that reach the runner | not measured | 2.7 a match (80%) |
+| Your 4-4-2 strikers split one short, one long | about 30% of the time | 32–43% depending on the sample |
+
+- **The through ball goes into space.** A run in behind used to need the runner to be "free" before anyone passed to him,
+  but a man on their last line never is until he's past it, and by then he's offside, so every run was called off. Now the
+  pass is played the moment he goes, while he's still onside, into the space beyond their line on his run (not to his feet
+  among them), weighted to arrive as he does and short of their keeper. He runs onto it at full pace.
+- **Through the widest gap in the line.** The passer tries a few spots either side of the runner's path and plays it
+  through the one that passes furthest from any defender (and the keeper). If none is on, he doesn't force it.
+- **Defenders have to read it and turn.** Defenders near the runner who were facing the ball (as you defend) lose a moment,
+  0.12–0.42 s depending on how square they were and their positioning, before they can chase. One already turned and running
+  back loses nothing. This works both ways: Rovers' through balls catch your defenders the same way.
+- **Two up front split.** In a 4-4-2 or 3-5-2, while one striker is on their last line (or running in behind), the other comes
+  short into the space in front of their centre-backs, about 7 m across from him, to link the play.
+- Still short of real football: strikers get only 5–9% of their touches in the box (real ones about 30%), because crosses
+  are rare in this game, and your side finds a free man between Rovers' lines much less often than Rovers do against you
+  (13% vs 38% of attacking time).
+- Fixed on the way: a goal by a man substituted at the stoppage his goal made wasn't added to his match stats.
+
 ## Two players: same computer or online (👥)
 
 Live at **https://topdown-fc.vercel.app** (every push to `main` on GitHub deploys it).

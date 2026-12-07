@@ -3,7 +3,7 @@
 // Turn on CPU vs CPU with C to watch the two AIs play each other.
 import { HALF_L, HALF_W } from './constants';
 import type { InputState, Player, World } from './world';
-import { breaksLines, canTurn, lineBreakValue, offsideNow, oppLines, pastZone, playerRole } from './world';
+import { throughSpot, breaksLines, canTurn, lineBreakValue, offsideNow, oppLines, pastZone, playerRole } from './world';
 
 /** what it's in the middle of: a held button, and when it last decided */
 export interface Autopilot {
@@ -175,12 +175,13 @@ export function cpuInput(w: World, m: Autopilot): InputState {
       return press(m, unit(g.x + g.vx * 0.5 - p.x, g.y + g.vy * 0.5 - p.y), 1);
     }
     // a run in behind: slide it into his path before he's past their line
+    // (played the moment he goes, while he's still onside: into the space beyond their line, so the
+    //  lane that matters is the one to that space, past the midfield, not to the runner among them)
     const rb = w.runBehind;
-    if (rb && rb.p !== p && since0 > 15 && rb.p.vy > 2.5 && rb.p.y > p.y + 5) {
-      const tx = rb.p.x + rb.p.vx * 0.7, ty = rb.p.y + rb.p.vy * 0.7;
-      if (!laneBlocked(w, p.x, p.y, tx, ty) && freeOf(w, rb.p) > 2) {
+    if (rb && rb.p !== p && since0 > 10 && w.t - rb.t > 0.12 && rb.p.y > p.y + 4 && !offsideNow(w, 'us', rb.p) && press1 > 1.8) {
+      if (throughSpot(w, p, rb.p, rb.x).margin > 0) {
         m.lastPass = m.frame; m.lastPasser = p; note(m, 'through ball');
-        return press(m, unit(tx - p.x, ty - p.y), 1);
+        return press(m, unit(rb.p.x - p.x, rb.p.y - p.y), 1);
       }
     }
     // through their lines: the moment a man is free between their midfield and their back line (or

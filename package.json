@@ -46,7 +46,8 @@
     "passlength": "tsx tools/passlength.ts",
     "screens": "node tools/screens.mjs",
     "twoplayer": "tsx tools/twoplayer.ts",
-    "netsync": "tsx tools/netsync.ts"
+    "netsync": "tsx tools/netsync.ts",
+    "attack": "tsx tools/attack.ts"
   },
   "dependencies": {
     "lil-gui": "^0.20.0",

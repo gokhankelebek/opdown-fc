@@ -340,8 +340,11 @@ export function trackStats(w: World) {
       const pf = side === 'us' ? s.ourPassFrom : s.oppPassFrom;
       const pt = side === 'us' ? s.ourPassT : s.oppPassT;
       if (pf && pf.profile.name !== shot.who && pt > 0) { assist = pf.profile.name; pl(s, pf, side).assists++; }
+      // (his line from the shot: he may have been taken off at the stoppage his goal made)
       const shooter = (side === 'us' ? w.team : w.opp).find((p) => p.profile.name === shot!.who);
+      const shotLine = [...s.byPlayer.values()].find((l) => l.side === side && !l.keeper && l.name === shot!.who);
       if (shooter) pl(s, shooter, side).goals++;
+      else if (shotLine) shotLine.goals++;
       if (s.openShot === shot) closeShot(s, 'goal'); else shot.result = 'goal';
     }
     const gk = line(s, side === 'us' ? 'gk-them' : 'gk-us', side === 'us' ? 'them' : 'us', 1, '', 'Goalkeeper', true);

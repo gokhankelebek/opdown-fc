@@ -59,6 +59,8 @@ export interface Player {
   tackleCool: number;
   /** off balance: missed a tackle, got beaten, or was just tackled */
   stunT: number;
+  /** a ball played in behind him while he faced it: the moment it takes to read it and turn (s) */
+  reactT?: number;
   /** counts down during a sliding tackle (for the animation) */
   slideAnim: number;
   /** id of the last kick he already had his one go at intercepting / blocking */
@@ -420,6 +422,13 @@ export interface World {
   sentOffSide: Map<Player, Side>;
   /** a run in behind their line by one of yours (timed from onside), and the wait before the next */
   runBehind: { p: Player; t: number; x: number } | null;
+  /** your last pass was a through ball: into the space behind their line for the runner to run onto */
+  throughBall: boolean;
+  /** through balls played this match (yours, Rovers') */
+  throughBalls: number;
+  oppThroughBalls: number;
+  /** the last through ball (for the tests: did it reach him?) */
+  lastThrough: { side: Side; p: Player; t: number } | null;
   runCool: number;
   /** Rovers' free-kick shot dipping over the wall */
   fkDip: number; fkDipT: number;
@@ -491,7 +500,7 @@ export function createWorld(opts: { neutral?: boolean; opponents?: boolean; matc
     roles: new Map(), rolesT: -1, anchor: null, roleWhy: new Map(),
     stats: newStats(), lastOppShooter: null, lastOppPasser: null, oppBlocks: 0, ourFouls: 0,
     throwIn: null, throwNoTouch: null, throwBan: null, throwsTaken: { us: 0, them: 0 }, throwsKept: { us: 0, them: 0 }, keeperReleased: null,
-    setPiece: null, kickNoTouch: null, wall: [], wallT: 0, goalKick: null, offside: null, offsides: { us: 0, them: 0 }, sentOff: [], sentOffSide: new Map(), runBehind: null, runCool: 0, fkDip: 0, fkDipT: 0, freeKicks: { us: 0, them: 0 },
+    setPiece: null, kickNoTouch: null, wall: [], wallT: 0, goalKick: null, offside: null, offsides: { us: 0, them: 0 }, sentOff: [], sentOffSide: new Map(), runBehind: null, throughBall: false, throughBalls: 0, oppThroughBalls: 0, lastThrough: null, runCool: 0, fkDip: 0, fkDipT: 0, freeKicks: { us: 0, them: 0 },
     giveGo: { us: { p: null, t: -99 }, them: { p: null, t: -99 } }, oppSupport: new Map(),
     supportCache: { us: { t: -99, key: null, spots: new Map() }, them: { t: -99, key: null, spots: new Map() } },
     subs: { us: newSubs(match && !neutral ? SQUAD_BENCH : []), them: newSubs(match && !neutral ? OPPONENTS_BENCH : []) },
@@ -704,6 +713,7 @@ function kick(w: World, kind: 'pass' | 'shot', charge: number) {
   const dx = p.fx, dy = p.fy;
   w.lastKick = kind;
   w.passTarget = null;
+  w.throughBall = false;
   w.loftedToYou = false;
   w.kicker = p;
   w.kickerCool = 0.35;
@@ -720,6 +730,8 @@ function kick(w: World, kind: 'pass' | 'shot', charge: number) {
       b.checkUp = !aim.cross && aim.vz > 2 ? { x: kdx, y: kdy } : null;
       w.passTarget = target;
       w.passAimX = aim.x; w.passAimY = aim.y;
+      w.throughBall = aim.through;
+      if (aim.through) { w.throughBalls++; w.lastThrough = { side: 'us', p: target, t: w.t }; caughtFacing(w.opp, target, 1); }
       w.giveGo.us = { p, t: w.t }; // pass and move
       // you take the receiver straight away: leave the stick and he goes to meet it, move it and you steer him
       w.player = target;
@@ -932,6 +944,23 @@ function passAim(w: World, t: Player, chip = false) {
   let ax = t.x, ay = t.y, d = 1, speed = tuning.passSpeed, vz = tuning.passLift, eta = 0;
   const p = w.player;
   const cross = Math.abs(p.x) > 12 && t.y > HALF_L - 24 && Math.abs(t.x) < 15 && p.y > 0;
+  // a through ball: to a man making a run in behind, it goes into the space beyond their line (where
+  // he'll be), weighted to arrive as he does and short of their keeper, not to his feet among them
+  const run = !cross && w.runBehind?.p === t && t.y < HALF_L - 12 ? w.runBehind : null;
+  if (run) {
+    const { x: sx, y: sy } = throughSpot(w, p, t, run.x);
+    const tr = len(sx - t.x, sy - t.y) / (topSpeed(t) * 0.92);
+    const dd = Math.max(1, len(sx - b.x, sy - b.y));
+    const v0 = clamp((dd + 0.5 * f * tr * tr) / Math.max(0.4, tr), 11, 22);
+    let dx = sx - b.x, dy = sy - b.y;
+    const l = len(dx, dy) || 1; dx /= l; dy /= l;
+    const fm = footMul(p, dx, dy);
+    let pr = Infinity;
+    for (const o of w.opp) pr = Math.min(pr, len(o.x - p.x, o.y - p.y));
+    const err = (p.ph.passError * (1 + Math.max(0, dd - 20) / 30) + (1 - fm) * 0.15) * (pr < 2.5 ? 1 + (2.5 - pr) * 0.8 : 1);
+    const r = turnDir(dx, dy, wobble(w.t * 2.3 + b.x) * err);
+    return { x: sx, y: sy, dx: r.x, dy: r.y, speed: v0 * (1 - (1 - fm) * 0.2), vz: 0.3, cross: false, through: true };
+  }
   for (let i = 0; i < 3; i++) {
     d = Math.max(1, len(ax - b.x, ay - b.y));
     if (cross) {
@@ -978,7 +1007,7 @@ function passAim(w: World, t: Player, chip = false) {
   const rushed = pr < 2.5 ? 1 + (2.5 - pr) * 0.8 : 1;
   const err = ((cross ? p.ph.crossError : p.ph.passError) * loftedFar + (1 - fm) * 0.15) * rushed;
   const r = turnDir(dx, dy, wobble(w.t * 2.3 + b.x) * err);
-  return { x: ax, y: ay, dx: r.x, dy: r.y, speed: speed * (1 - (1 - fm) * 0.2), vz, cross };
+  return { x: ax, y: ay, dx: r.x, dy: r.y, speed: speed * (1 - (1 - fm) * 0.2), vz, cross, through: false };
 }
 
 /** Teammates: hold your shape around the ball; the pass target runs onto the ball. */
@@ -993,6 +1022,11 @@ function stepTeammates(w: World) {
       tx = dp.x; ty = dp.y;
       maxSp = topSpeed(t) * 0.95;
       t.why = 'meet-lofted';
+    } else if (w.passTarget === t && b.struck && w.throughBall && len(b.x - t.x, b.y - t.y) > 3) {
+      // a through ball: run onto it, into the space it was played into
+      t.why = 'meet-through';
+      tx = w.passAimX; ty = w.passAimY;
+      maxSp = topSpeed(t);
     } else if (w.passTarget === t && b.struck) {
       t.why = 'meet-pass';
       // meet the ball: the closest point on its path, a little ahead of it
@@ -1022,6 +1056,7 @@ function stepTeammates(w: World) {
     const dx = tx - t.x, dy = ty - t.y;
     const d = len(dx, dy);
     // arrive smoothly instead of stopping dead
+    if (t.reactT && t.reactT > 0) { t.reactT -= DT; maxSp *= 0.3; }
     const want = Math.min(maxSp, d * 2);
     const tvx = d > 0.05 ? (dx / d) * want : 0;
     const tvy = d > 0.05 ? (dy / d) * want : 0;
@@ -2158,7 +2193,52 @@ function at11(r: number, lo: number, mid: number, hi: number) {
   return v <= 11 ? lo + ((mid - lo) * (v - 1)) / 10 : mid + ((hi - mid) * (v - 11)) / 9;
 }
 
+/**
+ * Where to slide a through ball for your runner: into the space beyond their line on his run, through
+ * the widest gap in it (a few spots either side of his line of running, the one that passes furthest
+ * from any of theirs). `margin` < 0: nothing's on (it would go straight at one of them).
+ */
+export function throughSpot(w: World, passer: Player, runner: Player, channelX: number) {
+  const line = offsideLine(w, 'us');
+  const sy = Math.min(Math.max(line + 7, runner.y + 6), HALF_L - 10);
+  const base = runner.x * 0.5 + channelX * 0.5;
+  let best = { x: clamp(base, -HALF_W + 5, HALF_W - 5), y: sy, margin: -Infinity };
+  for (const off of [0, -3, 3, -6, 6]) {
+    const sx = clamp(base + off, -HALF_W + 5, HALF_W - 5);
+    if (len(sx - runner.x, sy - runner.y) > 16) continue;
+    const dx = sx - passer.x, dy = sy - passer.y, d = len(dx, dy) || 1;
+    let m = Infinity;
+    for (const o of [...w.opp, w.keeper]) {
+      const along = ((o.x - passer.x) * dx + (o.y - passer.y) * dy) / d;
+      if (along < 1 || along > d + 2) continue;
+      // (how far he is from the ball's path, less the ground he can make across it before it's past him)
+      const off2 = Math.abs((o.x - passer.x) * dy - (o.y - passer.y) * dx) / d;
+      m = Math.min(m, off2 - (1.3 + along * 0.06));
+    }
+    const sc = m - Math.abs(off) * 0.15;
+    if (sc > best.margin) best = { x: sx, y: sy, margin: sc };
+  }
+  return best;
+}
+
+/**
+ * A ball played in behind: the defenders near the runner were facing the ball (that's how you
+ * defend), so they need a moment to read it and turn before they can chase. A good positional
+ * defender reads it sooner; one already turned and running back loses nothing.
+ */
+function caughtFacing(defs: Player[], runner: Player, dir: number) {
+  for (const d of defs) {
+    if (len(d.x - runner.x, d.y - runner.y) > 14) continue;
+    // already facing his own goal and going back: no turn to make
+    const goingBack = d.vy * dir > 2 && d.fy * dir > 0.3;
+    if (goingBack) continue;
+    const facingBall = -d.fy * dir; // 1: square on to the play
+    d.reactT = clamp(0.22 + 0.2 * Math.max(0, facingBall) - (d.profile.attrs.positioning - 10) * 0.012, 0.12, 0.42);
+  }
+}
+
 function moveDefender(d: Player, tx: number, ty: number, maxSp: number) {
+  if (d.reactT && d.reactT > 0) { d.reactT -= DT; maxSp *= 0.3; }
   if (ctl && d === ctl.man) {
     // the second player's man goes where his stick says; with the ball and the stick let go, he
     // stands on it (without it, he takes up his position like the others)
@@ -5298,7 +5378,7 @@ export function restartMatch(w: World) {
   w.moveCounts = {}; w.moveShots = {}; w.moveGoals = {}; w.lastShotMove = null;
   w.lastOppShooter = null; w.lastOppPasser = null; w.stats = newStats(); w.celebrate = null; w.fouled = null; w.offsideCall = null;
   w.throwsTaken = { us: 0, them: 0 }; w.throwsKept = { us: 0, them: 0 }; w.freeKicks = { us: 0, them: 0 };
-  w.offside = null; w.offsides = { us: 0, them: 0 }; w.runBehind = null; w.runCool = 0;
+  w.offside = null; w.offsides = { us: 0, them: 0 }; w.runBehind = null; w.runCool = 0; w.throughBall = false; w.throughBalls = 0; w.oppThroughBalls = 0;
   // the sent-off come back, the starting XIs are back out, and nobody's on a booking
   for (const p of w.sentOff) (w.sentOffSide.get(p) === 'them' ? w.opp : w.team).push(p);
   if (w.starters.us.length) { w.team = [...w.starters.us]; w.opp = [...w.starters.them]; }
@@ -5647,6 +5727,22 @@ function attackJobs(
         const x = clamp(bx * 0.4 - sx * 4, -12, 12);
         const m = take(free, x, line, (mm) => role(mm) === 'ST') ?? take(free, x, line, (mm) => (role(mm) === 'W' || role(mm) === 'CM') && len(mm.x - x, mm.y - line) < 18);
         if (m) set(m, { x, y: line }, 'pin-line');
+      }
+      // 5) two up front: they split. One stays on their last line (or is already running in
+      //    behind), the other comes short into the space in front of their centre-backs to link the
+      //    play: the pair a few metres apart across and well apart up and down, never flat
+      const sts = w.team.filter((m) => role(m) === 'ST' && !w.sentOff.includes(m));
+      if (sts.length === 2 && by > -15 && line - by > 10) {
+        // (the one on the line or running in behind; otherwise the higher of the two)
+        const high = sts.find((m) => w.roleWhy.get(m) === 'pin-line' || w.runBehind?.p === m) ?? (sts[0].y >= sts[1].y ? sts[0] : sts[1]);
+        const other = sts.find((m) => m !== high && free.includes(m));
+        if (high && other && other !== onBall) {
+          const dx = high.x >= bx ? -1 : 1;
+          const x = clamp(high.x + dx * 7, -14, 14);
+          const y = clamp(line - 9, by + 3, line - 6);
+          free.splice(free.indexOf(other), 1);
+          set(other, { x, y }, 'drop-short');
+        }
       }
     },
   };
@@ -6644,6 +6740,8 @@ function attackMoves(w: World, c: Player, pressure: number, composure: number) {
         const safe = passSafe(w, c.x, c.y, px, py);
         // through the lines on the ground if it's on; otherwise a dinked ball over the top
         oppPass(w, c, r, !safe, { x: px, y: py });
+        w.oppThroughBalls++; w.lastThrough = { side: 'them', p: r, t: w.t };
+        caughtFacing(w.team, r, -1);
         w.moveCounts.through = (w.moveCounts.through ?? 0) + 1; w.moveLabel = 'THROUGH BALL'; w.moveLabelT = 2;
         return true;
       }
