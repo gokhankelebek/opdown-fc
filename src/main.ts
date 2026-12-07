@@ -1,0 +1,365 @@
+import GUI from 'lil-gui';
+import { Hud } from './hud';
+import { Input } from './input';
+import { CAM_ORDER, CAM_PRESETS, GameScene, type CamPreset } from './render/scene';
+import { GameAudio } from './audio';
+import { DT, tuning } from './sim/constants';
+import { cpuInput, newAutopilot } from './sim/autopilot';
+import { Recorder, capture, apply, type Snap } from './replay';
+import { applyLineup, clockLabel, createWorld, cycleSystem, injuryNews, HALF_LENGTHS, resetPositions, restartMatch, setMatchLength, step } from './sim/world';
+
+const canvas = document.getElementById('game') as HTMLCanvasElement;
+const hudRoot = document.getElementById('hud')!;
+
+const isTouch = matchMedia('(pointer: coarse)').matches;
+const hud = new Hud(hudRoot, isTouch);
+const input = new Input(hud.stick, hud.knob, hud.kick, hud.gk);
+const scene = new GameScene(canvas);
+// sound: the crowd, the ball and the referee (M, or the chip, to turn it off)
+const audio = new GameAudio();
+const world = createWorld();
+// the stats screen's button: a new match at full time, otherwise back to the game
+hud.onStatsClose = () => { if (world.phase === 'full') newMatch(); hud.stats.manual = false; };
+
+// ---- live tuning panel (G) ----
+const gui = new GUI({ title: 'Feel tuning (G)' });
+const f1 = gui.addFolder('Movement');
+f1.add(tuning, 'runSpeed', 4, 11, 0.1);
+f1.add(tuning, 'accel', 2, 25, 0.5);
+f1.add(tuning, 'turnRate', 3, 30, 0.5);
+const f2 = gui.addFolder('Dribbling');
+f2.add(tuning, 'dribbleRange', 0.3, 1.2, 0.01);
+f2.add(tuning, 'dribblePush', 1, 2, 0.01);
+f2.add(tuning, 'dribbleAhead', 0.2, 1, 0.01);
+f2.add(tuning, 'dribbleSpeed', 0.8, 1, 0.01);
+const f3 = gui.addFolder('Kicking');
+f3.add(tuning, 'tapTime', 0.08, 0.3, 0.01);
+f3.add(tuning, 'maxHold', 0.25, 1, 0.01);
+f3.add(tuning, 'passSpeed', 8, 30, 0.5);
+f3.add(tuning, 'passAssistAngle', 0, 60, 1);
+f3.add(tuning, 'passFallbackAngle', 0, 90, 1);
+f3.add(tuning, 'passArriveSpeed', 3, 12, 0.5);
+f3.add(tuning, 'passLead', 0, 1.5, 0.05);
+f3.add(tuning, 'passMaxLead', 0, 8, 0.5);
+f3.add(tuning, 'shotSpeed', 12, 40, 0.5);
+f3.add(tuning, 'shotLiftMin', 0, 8, 0.1);
+f3.add(tuning, 'shotLiftMax', 2, 12, 0.1);
+const f4 = gui.addFolder('Aftertouch');
+f4.add(tuning, 'aftertouchWindow', 0, 1.2, 0.01);
+const f7 = gui.addFolder('Finishing');
+f7.add(tuning, 'finishAssist', 0, 1, 0.05);
+f7.add(tuning, 'finishPullRange', 0, 5, 0.25);
+f7.add(tuning, 'finishError', 0, 0.1, 0.005);
+f4.add(tuning, 'aftertouchCurve', 0, 80, 1);
+f4.add(tuning, 'aftertouchLift', 0, 30, 0.5);
+f4.add(tuning, 'aftertouchDip', 0, 30, 0.5);
+const f5 = gui.addFolder('Ball & keeper');
+f5.add(tuning, 'groundFriction', 0.5, 10, 0.1);
+f5.add(tuning, 'airDrag', 0, 0.6, 0.01);
+f5.add(tuning, 'bounce', 0, 0.9, 0.01);
+f5.add(tuning, 'keeperSpeed', 0, 10, 0.1);
+f5.add(tuning, 'keeperReach', 0.4, 2, 0.05);
+f5.add(tuning, 'keeperReaction', 0, 0.6, 0.01);
+f5.add(tuning, 'keeperDiveLead', 0, 0.4, 0.01);
+f5.add(tuning, 'keeperReadjust', 0, 10, 0.1);
+f5.add(tuning, 'keeperRushSpeed', 3, 10, 0.1);
+f5.add(tuning, 'keeperSweepDepth', 0, 30, 0.5);
+f5.add(tuning, 'keeperRushMargin', -0.5, 1, 0.05);
+const f6 = gui.addFolder('Camera');
+f6.add(tuning, 'camHeight', 8, 60, 0.5);
+f6.add(tuning, 'camBack', 0, 40, 0.5);
+gui.hide();
+
+// ---- time of day and weather (N, F, or the chips); remembered ----
+const TIMES = ['day', 'sunset', 'night'] as const;
+const WEATHERS = ['clear', 'rain', 'snow'] as const;
+// the weather changes how the ball runs: it skids on and keeps going on a wet pitch, it dies in the snow
+const BASE_BALL = { groundFriction: tuning.groundFriction, bounce: tuning.bounce };
+function setLook(time: (typeof TIMES)[number], weather: (typeof WEATHERS)[number]) {
+  scene.setLook(time, weather);
+  hud.setLook(time, weather);
+  audio.setWeather(weather);
+  const f = { clear: [1, 1], rain: [0.78, 0.82], snow: [1.45, 0.6] }[weather];
+  tuning.groundFriction = BASE_BALL.groundFriction * f[0];
+  tuning.bounce = BASE_BALL.bounce * f[1];
+  try { localStorage.setItem('tfc.look', `${time},${weather}`); } catch { /* private mode */ }
+}
+const nextTime = () => setLook(TIMES[(TIMES.indexOf(scene.time) + 1) % 3], scene.weather);
+const nextWeather = () => setLook(scene.time, WEATHERS[(WEATHERS.indexOf(scene.weather) + 1) % 3]);
+hud.onTimeTap = nextTime;
+hud.onWeatherTap = nextWeather;
+{
+  let t: (typeof TIMES)[number] = 'day', wx: (typeof WEATHERS)[number] = 'clear';
+  try {
+    const [a, b] = (localStorage.getItem('tfc.look') ?? '').split(',');
+    if ((TIMES as readonly string[]).includes(a)) t = a as typeof t;
+    if ((WEATHERS as readonly string[]).includes(b)) wx = b as typeof wx;
+  } catch { /* private mode */ }
+  setLook(t, wx);
+}
+
+addEventListener('keydown', (e) => {
+  if (e.key === 'n' || e.key === 'N') nextTime();
+  if (e.key === 'f' || e.key === 'F') nextWeather();
+  if (e.key === 'g' || e.key === 'G') gui._hidden ? gui.show() : gui.hide();
+  if (e.key === 'r' || e.key === 'R') { if (world.match) newMatch(); else { resetPositions(world); world.resetT = 0; } }
+  if (e.key === 'o' || e.key === 'O') nextQuality();
+  if (e.key === 'm' || e.key === 'M') hud.radarOn = !hud.radarOn;
+  if ((e.key === 't' || e.key === 'T') && world.match) cycleSystem(world);
+  if ((e.key === 'i' || e.key === 'I') && world.match && world.phase !== 'full') hud.stats.manual = !hud.stats.manual;
+  if (hud.team.key(e)) return;
+  if (e.key === 'u' || e.key === 'U') audio.toggle();
+  if (/^[1-6]$/.test(e.key)) setCam(CAM_ORDER[Number(e.key) - 1]);
+  adjustCam(e.key);
+  if ((e.key === 'p' || e.key === 'P') && world.match) hud.team.toggle(world);
+  if (e.key === 'Escape') { hud.stats.manual = false; hud.toggleHelp(false); if (hud.team.open) hud.team.toggle(world, false); skipShow(); }
+  if (e.key === 'v' || e.key === 'V') nextCam();
+  if (e.key === 'h' || e.key === 'H' || e.key === '?') hud.toggleHelp();
+  if ((e.key === 'c' || e.key === 'C') && world.match) toggleCpu();
+  // L: match length 5 / 8 / 12 minutes (remembered)
+  if ((e.key === 'l' || e.key === 'L') && world.match) {
+    const i = (HALF_LENGTHS.indexOf(world.halfLen) + 1) % HALF_LENGTHS.length;
+    setMatchLength(world, HALF_LENGTHS[i]);
+    try { localStorage.setItem('tfc.halfLen', String(HALF_LENGTHS[i])); } catch { /* private mode */ }
+  }
+});
+try {
+  const saved = Number(localStorage.getItem('tfc.halfLen'));
+  if (HALF_LENGTHS.includes(saved)) world.halfLen = saved;
+} catch { /* private mode */ }
+
+// ---- camera: six presets (1–6, V or the chip cycles them), and your zoom (- / =), tilt ([ / ])
+// and turn (, / .) on top of whichever is on; 0 puts the preset back as it was. Remembered.
+function saveCam() {
+  try { localStorage.setItem('tfc.cam', scene.camMode); localStorage.setItem('tfc.camAdj', JSON.stringify(scene.camAdj)); } catch { /* private mode */ }
+}
+function camNote() {
+  const a = scene.camAdj, P = CAM_PRESETS[scene.camMode];
+  const bits = [`${P.icon} ${P.name}`];
+  if (Math.abs(a.zoom - 1) > 0.01) bits.push(`zoom ${a.zoom < 1 ? 'in' : 'out'} ${Math.round(Math.abs(1 / a.zoom - 1) * 100)}%`);
+  if (a.tilt) bits.push(`tilt ${a.tilt > 0 ? '+' : ''}${a.tilt}°`);
+  if (a.turn) bits.push(`turned ${a.turn > 0 ? '+' : ''}${a.turn}°`);
+  hud.camNote(bits.join(' · '));
+}
+function setCam(m: CamPreset, reset = true) {
+  scene.camMode = m; hud.setCam(`${CAM_PRESETS[m].icon} ${CAM_PRESETS[m].name}`);
+  if (reset) scene.camAdj = { zoom: 1, tilt: 0, turn: 0 };
+  saveCam(); camNote();
+}
+const nextCam = () => setCam(CAM_ORDER[(CAM_ORDER.indexOf(scene.camMode) + 1) % CAM_ORDER.length]);
+function adjustCam(k: string) {
+  const a = scene.camAdj;
+  if (k === '-' || k === '_') a.zoom = Math.min(2.5, a.zoom * 1.12);
+  else if (k === '=' || k === '+') a.zoom = Math.max(0.45, a.zoom / 1.12);
+  else if (k === '[') a.tilt = Math.max(-60, a.tilt - 5);
+  else if (k === ']') a.tilt = Math.min(40, a.tilt + 5);
+  else if (k === ',' || k === '<') a.turn = ((a.turn - 15 + 540) % 360) - 180;
+  else if (k === '.' || k === '>') a.turn = ((a.turn + 15 + 540) % 360) - 180;
+  else if (k === '0') scene.camAdj = { zoom: 1, tilt: 0, turn: 0 };
+  else return false;
+  saveCam(); camNote();
+  return true;
+}
+hud.onCamTap = nextCam;
+try {
+  const m = localStorage.getItem('tfc.cam') as CamPreset | null;
+  setCam(m && CAM_ORDER.includes(m) ? m : 'top');
+  const adj = JSON.parse(localStorage.getItem('tfc.camAdj') ?? 'null');
+  if (adj && typeof adj.zoom === 'number') scene.camAdj = { zoom: adj.zoom, tilt: adj.tilt ?? 0, turn: adj.turn ?? 0 };
+  hud.camNote('');
+} catch { setCam('top'); }
+
+// ---- quality (O, or the chip, which also shows the frame rate); remembered ----
+// Auto starts on high (low on a phone or tablet) and steps down a level if the game runs under
+// 40 frames a second for a few seconds.
+type Q = 'auto' | 'low' | 'medium' | 'high';
+const QS: Q[] = ['auto', 'low', 'medium', 'high'];
+let quality: Q = 'auto';
+let fps = 60, fpsFrames = 0, fpsT = 0, slowFor = 0, settle = 4;
+function applyQuality(q: Q) {
+  quality = q;
+  scene.setQuality(q === 'auto' ? (isTouch ? 'low' : 'high') : q);
+  settle = 4; slowFor = 0;
+  try { localStorage.setItem('tfc.quality', q); } catch { /* private mode */ }
+  showQuality();
+}
+function showQuality() {
+  const name = { low: 'Low', medium: 'Med', high: 'High' }[scene.quality];
+  hud.setQuality(`${quality === 'auto' ? 'Auto ' : ''}${name} · ${Math.round(fps)} fps`);
+}
+const nextQuality = () => applyQuality(QS[(QS.indexOf(quality) + 1) % QS.length]);
+hud.onQualityTap = nextQuality;
+try { const q = localStorage.getItem('tfc.quality') as Q; applyQuality(QS.includes(q) ? q : 'auto'); } catch { applyQuality('auto'); }
+function countFrame(dt: number) {
+  fpsFrames++; fpsT += dt;
+  if (fpsT < 0.5) return;
+  fps = fpsFrames / fpsT; fpsFrames = 0; fpsT = 0;
+  showQuality();
+  // auto: too slow for a few seconds, a level down
+  settle -= 0.5;
+  if (quality !== 'auto' || settle > 0 || intro >= 0 || replay) return;
+  slowFor = fps < 40 ? slowFor + 0.5 : 0;
+  if (slowFor >= 3 && scene.quality !== 'low') {
+    scene.setQuality(scene.quality === 'high' ? 'medium' : 'low');
+    settle = 4; slowFor = 0;
+  }
+}
+
+// ---- presentation: the match intro, goal replays, the goal caption ----
+const rec = new Recorder(8);
+let stepN = 0;
+/** a goal was scored at step goalN: its replay starts at step startN (after the live celebration) */
+let pendingReplay: { goalN: number; startN: number } | null = null;
+let replay: { frames: Snap[]; pos: number; goalIdx: number; saved: Snap } | null = null;
+let intro = -1; // seconds into the intro, or -1
+let firstFrame = true;
+/** a new match (R, a rematch): 0–0 again, and the intro */
+function newMatch() {
+  restartMatch(world);
+  rec.clear(); pendingReplay = null; endReplay();
+  pickSide();
+}
+/** before kick-off: the matchday squad (the line-up you pick is remembered for next time) */
+function pickSide() {
+  hud.team.openLineup(world, (lu) => { applyLineup(world, lu); startIntro(); });
+}
+function startIntro() {
+  intro = 0;
+  const look = `${{ day: 'Afternoon', sunset: 'Sunset', night: 'Under the lights' }[scene.time]} · ${{ clear: 'Clear', rain: 'Rain', snow: 'Snow' }[scene.weather]} · ${world.halfLen * 2 / 60} minutes`;
+  hud.showIntro(true, look);
+  scene.shot = 'intro';
+}
+function endIntro() { intro = -1; hud.showIntro(false); scene.shot = 'live'; acc = 0; }
+function endReplay() {
+  if (!replay) return;
+  apply(replay.saved);
+  replay = null; scene.shot = 'live'; hud.setReplay(false); acc = 0;
+}
+/** Space / Escape / a tap: skip the intro or the replay */
+function skipShow() { if (intro >= 0) endIntro(); if (replay) endReplay(); }
+let showBtn = true;
+
+// ---- fixed-step loop ----
+let last = performance.now();
+let acc = 0;
+/** CPU vs CPU: the computer plays your team too (C, or the CPU button) */
+let cpu = false;
+const pilot = newAutopilot();
+function toggleCpu() {
+  cpu = !cpu;
+  world.autoSubsUs = cpu; // (the computer manages your team too)
+  hud.setCpu(cpu);
+  Object.assign(pilot, newAutopilot());
+}
+hud.onCpuToggle = toggleCpu;
+const shownSubs = new WeakSet<object>();
+/** when the final whistle went (so a held button doesn't skip straight past the stats) */
+let fullAt = -1;
+function frame(now: number) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  countFrame(dt);
+  input.poll();
+  audio.frame(world, dt, intro >= 0 || !!replay || hud.team.open || (hud.stats.manual && world.phase !== 'full'));
+  // the first match: the intro
+  if (firstFrame) { firstFrame = false; if (world.match) pickSide(); }
+  // the button skips the intro or a replay (once it's been let go of since)
+  const btn = intro >= 0 || replay ? input.peekButton() : true;
+  if ((intro >= 0 || replay) && btn && !showBtn) { skipShow(); input.read(); }
+  showBtn = btn;
+
+  if (intro >= 0) {
+    intro += dt; scene.introT = intro;
+    if (intro > 5.2) endIntro();
+    scene.update(world, dt);
+    hud.update(world);
+    requestAnimationFrame(frame);
+    return;
+  }
+  if (replay) {
+    // slow motion around the goal: half speed on the build-up, a third for the finish
+    const near = replay.pos > replay.goalIdx - 70 && replay.pos < replay.goalIdx + 25;
+    const speed = near ? 0.35 : 0.8;
+    const from = Math.floor(replay.pos);
+    replay.pos += dt * 60 * speed;
+    const to = Math.min(replay.frames.length - 1, Math.floor(replay.pos));
+    const events: string[] = [];
+    for (let i = from + 1; i <= to; i++) events.push(...replay.frames[i].events);
+    if (replay.pos >= replay.frames.length - 1) endReplay();
+    else {
+      apply(replay.frames[to]);
+      scene.update(world, dt * speed, events);
+      hud.update(world);
+      requestAnimationFrame(frame);
+      return;
+    }
+  }
+
+  acc += dt;
+  const events: string[] = [];
+  while (acc >= DT) {
+    const human = input.read();
+    const inp = cpu ? cpuInput(world, pilot) : human;
+    // full time: the kick button starts a rematch (works on touch too)
+    if (world.phase === 'full') { if (fullAt < 0) fullAt = world.t; } else fullAt = -1;
+    if (world.match && world.phase === 'full' && world.t - fullAt > 1.2 && human.button && !world.prevButton) { newMatch(); hud.stats.manual = false; }
+    // the game waits while you look at the stats mid-match
+    if ((hud.stats.manual && world.phase !== 'full') || hud.team.open) { world.prevButton = inp.button; acc -= DT; continue; }
+    // the TV camera looks at the pitch side-on: your stick turns with it
+    const yaw = scene.photoMode === 0 && !cpu ? scene.camYaw : 0;
+    const moved = Math.abs(yaw) > 0.01 ? { ...inp, x: inp.x * Math.cos(yaw) - inp.y * Math.sin(yaw), y: inp.x * Math.sin(yaw) + inp.y * Math.cos(yaw) } : inp;
+    const goalsBefore = world.goals, againstBefore = world.against;
+    step(world, moved);
+    acc -= DT;
+    stepN++;
+    events.push(...world.events);
+    audio.step(world);
+    rec.record(world, stepN);
+    // your man's been helped off injured: the team sheet, to pick his replacement (unless the
+    // computer's running your side)
+    if (world.match && world.events.includes('injuredOff') && !cpu) {
+      const n = injuryNews.get(world);
+      if (n && n.side === 'us' && !hud.team.open) hud.team.toggle(world, true, undefined, `${n.p.profile.name} can't carry on: pick him, then his replacement from the bench`);
+    }
+    // a substitution: a caption along the bottom, like the TV
+    if (world.match && world.events.includes('sub')) {
+      for (const side of ['us', 'them'] as const) {
+        const r = world.subs[side].log[world.subs[side].log.length - 1];
+        if (r && !shownSubs.has(r)) {
+          shownSubs.add(r);
+          hud.lowerThird(`${side === 'us' ? 'TFC' : 'ROVERS'} · <b>CHANGE</b>`, `▲ ${r.keeper ? '' : `#${r.on.num} `}${r.on.name}   ▼ ${r.keeper ? 'keeper ' : `#${r.off.num} `}${r.off.name} · ${r.minute}`, side);
+        }
+      }
+    }
+    if (world.match && (world.goals > goalsBefore || world.against > againstBefore)) {
+      const us = world.goals > goalsBefore;
+      pendingReplay = { goalN: stepN, startN: stepN + 150 };
+      const sc = world.celebrate?.scorer;
+      hud.lowerThird(`TFC <b>${world.goals}–${world.against}</b> ROVERS`, `${sc ? `#${sc.num} ${sc.profile.name}` : 'Own goal'} · ${clockLabel(world).min}`, us ? 'us' : 'them');
+    }
+    // the replay, once the celebration has been seen live
+    if (pendingReplay && stepN >= pendingReplay.startN) {
+      const frames = rec.range(pendingReplay.goalN - 220, pendingReplay.goalN + 40);
+      const goalIdx = frames.findIndex((f) => f.n === pendingReplay!.goalN);
+      pendingReplay = null;
+      if (frames.length > 60 && goalIdx > 0) {
+        replay = { frames, pos: 0, goalIdx, saved: capture(world) };
+        scene.shot = 'replay'; hud.setReplay(true);
+        acc = 0;
+        break;
+      }
+    }
+  }
+  scene.update(world, dt, events);
+  hud.update(world);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// handy for debugging in the browser console
+Object.assign(window as unknown as Record<string, unknown>, { world, tuning, scene, step, audio });
+
+// ---- sound chip ----
+hud.onSoundTap = () => audio.toggle();
+audio.onChange = (on) => hud.setSound(on);
+hud.setSound(audio.enabled);
