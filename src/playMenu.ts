@@ -1,0 +1,59 @@
+// "Play": who's playing. One player against the computer; two players on one computer (keyboard
+// halves or two gamepads); or online: host a match (you get a code) or join one with a code.
+export type Mode = 'solo' | 'local' | 'host' | 'guest';
+
+export class PlayMenu {
+  readonly el: HTMLElement;
+  open = false;
+  onPick: (mode: Mode, code?: string) => void = () => {};
+  private status: HTMLElement;
+  private pads: HTMLElement;
+
+  constructor(root: HTMLElement) {
+    this.el = document.createElement('div');
+    this.el.className = 'playmenu';
+    this.el.innerHTML = `
+      <div class="pm-card">
+        <h2>Who's playing?</h2>
+        <button data-m="solo"><b>1 player</b><span>You are TFC against the computer</span></button>
+        <button data-m="local"><b>2 players · this computer</b><span>Player 1 TFC: <kbd>WASD</kbd> + <kbd>Space</kbd> · Player 2 Rovers: <kbd>arrows</kbd> + <kbd>Enter</kbd><br>Gamepads: with two, one each; with one, it's player 2's</span></button>
+        <div class="pm-pads"></div>
+        <button data-m="host"><b>Online · host a match</b><span>You are TFC. You get a code to send to the other player</span></button>
+        <div class="pm-join"><input maxlength="4" placeholder="CODE" autocapitalize="characters" spellcheck="false"><button data-m="guest"><b>Online · join</b><span>Type the code you were sent. You are Rovers</span></button></div>
+        <p class="pm-status"></p>
+        <p class="pm-note">Player 2 is always on the Rovers man nearest the ball (or with it): tap to pass the way you point, hold to shoot, press next to the man on the ball to tackle. The computer runs the rest of Rovers.</p>
+        <button class="pm-close">Close</button>
+      </div>`;
+    root.appendChild(this.el);
+    this.status = this.el.querySelector('.pm-status')!;
+    this.pads = this.el.querySelector('.pm-pads')!;
+    const codeIn = this.el.querySelector('input')!;
+    codeIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') this.pick('guest', codeIn.value); });
+    codeIn.addEventListener('keyup', (e) => e.stopPropagation());
+    for (const b of this.el.querySelectorAll<HTMLButtonElement>('button[data-m]')) {
+      b.addEventListener('click', () => this.pick(b.dataset.m as Mode, codeIn.value));
+    }
+    this.el.querySelector('.pm-close')!.addEventListener('click', () => this.toggle(false));
+    this.el.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    addEventListener('gamepadconnected', () => this.showPads());
+    addEventListener('gamepaddisconnected', () => this.showPads());
+  }
+
+  private pick(m: Mode, code: string) {
+    if (m === 'guest' && code.trim().length !== 4) { this.setStatus('Type the 4-letter code first'); return; }
+    this.onPick(m, code);
+  }
+
+  private showPads() {
+    const n = Array.from(navigator.getGamepads?.() ?? []).filter((p) => p && p.connected).length;
+    this.pads.textContent = n ? `🎮 ${n} gamepad${n > 1 ? 's' : ''} connected` : '🎮 No gamepad yet: plug one in and press a button on it';
+  }
+
+  setStatus(text: string) { this.status.textContent = text; }
+
+  toggle(on = !this.open) {
+    this.open = on;
+    this.el.classList.toggle('on', on);
+    if (on) this.showPads();
+  }
+}

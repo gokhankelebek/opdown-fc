@@ -123,6 +123,8 @@ export class GameScene {
   private keeper: PlayerModel;
   private ball: THREE.Mesh;
   private ring: THREE.Mesh;
+  /** player 2's man (two players): a light blue ring */
+  private ring2: THREE.Mesh;
   private trail: THREE.Line;
   private trailPts: THREE.Vector3[] = [];
   private camTarget = new THREE.Vector3(0, 0, -10);
@@ -233,6 +235,13 @@ export class GameScene {
     );
     this.ring.rotation.x = -Math.PI / 2;
     this.scene.add(this.ring);
+    this.ring2 = new THREE.Mesh(
+      new THREE.RingGeometry(0.44, 0.53, 40),
+      new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, opacity: 0.95, depthWrite: false }),
+    );
+    this.ring2.rotation.x = -Math.PI / 2;
+    this.ring2.visible = false;
+    this.scene.add(this.ring2);
     // which way he's facing: a small arrowhead just outside the ring
     const arrow = new THREE.Shape();
     arrow.moveTo(0, 0.86); arrow.lineTo(-0.2, 0.6); arrow.lineTo(0, 0.67); arrow.lineTo(0.2, 0.6); arrow.closePath();
@@ -766,6 +775,13 @@ export class GameScene {
     // (up close the ring would fill the picture: smaller there)
     const rs = this.photoMode > 0 ? 0.7 : 1;
     this.ring.scale.setScalar(rs);
+    const m2 = w.p2 ? w.p2Man : null;
+    this.ring2.visible = !!m2;
+    if (m2) {
+      this.ring2.position.set(m2.x, 0.021, -m2.y);
+      this.ring2.scale.setScalar(rs);
+      (this.ring2.material as THREE.MeshBasicMaterial).color.set(w.p2Charge >= 0 ? 0xffffff : 0x5fd0ff);
+    }
     this.facing.scale.setScalar(rs);
     this.facing.position.set(ringAt.x, 0.022, -ringAt.y);
     this.facing.rotation.set(-Math.PI / 2, Math.atan2(-ringAt.fx, ringAt.fy), 0);

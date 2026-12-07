@@ -30,6 +30,9 @@ export class Hud {
   readonly stats: StatsView;
   /** the team sheet: line-ups, benches, changes, profiles (P / TEAM) */
   readonly team: TeamSheet;
+  /** the 👥 chip: who's playing (set by main) */
+  onPlayTap: () => void = () => {};
+  setPlayers(text: string) { this.root.querySelector('.playchip')!.textContent = text; }
   /** CPU vs CPU on/off (set by main) */
   onCpuToggle: () => void = () => {};
   setCpu(on: boolean) { this.root.classList.toggle('cpu', on); }
@@ -85,7 +88,7 @@ export class Hud {
       <div class="opp"></div>
       <div class="banner"></div>
       <div class="throwhint"><b>THROW-IN</b> aim with the stick · <b>tap</b> to his feet · <b>hold</b> long throw</div>
-      <div class="looks"><button class="qchip" aria-label="Quality"></button><button class="camchip" aria-label="Camera"></button><button class="timechip" aria-label="Time of day"></button><button class="wxchip" aria-label="Weather"></button><button class="sndchip" aria-label="Sound"></button></div>
+      <div class="looks"><button class="qchip" aria-label="Quality"></button><button class="camchip" aria-label="Camera"></button><button class="timechip" aria-label="Time of day"></button><button class="wxchip" aria-label="Weather"></button><button class="sndchip" aria-label="Sound"></button><button class="playchip" aria-label="Players">👥 1P</button></div>
       <div class="replaybadge"><b>REPLAY</b><span>${isTouch ? 'tap to skip' : 'Space to skip'}</span></div>
       <div class="intro"><div class="ititle"><span class="t home">TOPDOWN FC</span><span class="vs">vs</span><span class="t away">ROVERS</span></div><div class="isub"></div><div class="iskip">${isTouch ? 'tap to skip' : 'Space to skip'}</div></div>
       <div class="lower3"><div class="l3top"></div><div class="l3sub"></div></div>
@@ -148,7 +151,7 @@ export class Hud {
     const cb = root.querySelector<HTMLElement>('.cpubtn')!;
     cb.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); this.onCpuToggle(); }, { passive: false });
     cb.addEventListener('click', () => this.onCpuToggle());
-    for (const [sel, fn] of [['.qchip', () => this.onQualityTap()], ['.camchip', () => this.onCamTap()], ['.timechip', () => this.onTimeTap()], ['.wxchip', () => this.onWeatherTap()], ['.sndchip', () => this.onSoundTap()]] as const) {
+    for (const [sel, fn] of [['.qchip', () => this.onQualityTap()], ['.camchip', () => this.onCamTap()], ['.timechip', () => this.onTimeTap()], ['.wxchip', () => this.onWeatherTap()], ['.sndchip', () => this.onSoundTap()], ['.playchip', () => this.onPlayTap()]] as const) {
       const el = root.querySelector<HTMLElement>(sel)!;
       el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); fn(); }, { passive: false });
       el.addEventListener('click', (e) => { (e.currentTarget as HTMLElement).blur(); fn(); });

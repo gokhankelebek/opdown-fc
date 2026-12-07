@@ -44,10 +44,13 @@
     "intervene": "tsx tools/intervene.ts",
     "heatmaps": "tsx tools/heatmaps.ts",
     "passlength": "tsx tools/passlength.ts",
-    "screens": "node tools/screens.mjs"
+    "screens": "node tools/screens.mjs",
+    "twoplayer": "tsx tools/twoplayer.ts",
+    "netsync": "tsx tools/netsync.ts"
   },
   "dependencies": {
     "lil-gui": "^0.20.0",
+    "peerjs": "^1.5.5",
     "three": "^0.187.0"
   },
   "devDependencies": {

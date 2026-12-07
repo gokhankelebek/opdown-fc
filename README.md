@@ -76,6 +76,36 @@ Ideas taken from positional play (Guardiola, Arteta) and De Zerbi's build-up, ap
   - `npm run midfield` measures, for each side: passes per spell of possession, the share of spells with 5 or more passes, line-breaking passes per 100 completed passes, receptions between the lines per 100, the man on the ball's open, forward and beyond-midfield options, up-back-through moves, passes lost in your own half, shots and goals.
   - In CPU-vs-CPU tests, the CPU playing your team receives between the lines a little more often and plays up-back-through more often. It also loses slightly more passes in its own half, and possessions are a little shorter.
 
+## Two players: same computer or online (👥)
+
+Live at **https://topdown-fc.vercel.app** (every push to `main` on GitHub deploys it).
+
+The 👥 chip (top right) picks who's playing:
+
+- **1 player**: you are TFC against the computer, as before.
+- **2 players · this computer**: player 1 is TFC on `WASD` + `Space` (`Q` keeper), player 2 is Rovers on the
+  `arrows` + `Enter` (or right `Shift`). Gamepads: with two plugged in, one each; with one, it's player 2's
+  (player 1 stays on the keyboard). Either button starts the rematch at full time.
+- **Online · host a match**: you are TFC and get a 4-letter code. Play on until the other player joins.
+- **Online · join**: type the code. You are Rovers. The host's computer plays the match; yours sends your
+  stick and button and draws the host's match (score, clock, replays, weather all follow the host's).
+
+Player 2 is always on the Rovers man with the ball, the man a pass is for, or the man nearest it (a light blue
+ring; white while he winds up a shot). With the ball: tap to pass to the team-mate most in line with your stick
+(or the way you face), hold to shoot (outside 32 m a hold is a long ball). Without it: press next to the man on
+the ball to tackle (a slide from a little further out). The computer still runs the rest of Rovers, their
+keeper, their set pieces and throw-ins, and their substitutions.
+
+How online works: a direct browser-to-browser link (WebRTC) set up through PeerJS's free matchmaking server, so
+there's no game server to run. The host's world is mirrored to the guest step by step: only the fields that
+changed are sent (about 190 KB/s), as text in 5,000-character pieces (`src/net/sync.ts`, `src/net/online.ts`).
+If the guest goes quiet for 4 seconds the host's Rovers go back to the computer. A very strict network (some
+school or office Wi-Fi) can block the link: then try a home connection or a phone hotspot.
+
+Tests: `npm run twoplayer` (player 2's control in the sim), `npm run netsync` (a whole match mirrored and compared
+at every step), `node tools/online.mjs` (two headless browsers linked through a local PeerJS server; needs
+`npm i peer` in `/tmp/peersrv`).
+
 ## Cameras (1–6, V, zoom, tilt, turn)
 
 Six camera presets, all following the play:

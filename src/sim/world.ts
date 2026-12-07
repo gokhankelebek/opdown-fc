@@ -233,6 +233,15 @@ export interface World {
   claims: number;
   /** button state */
   prevButton: boolean;
+  /** two players: the second human's stick and button (he plays for Rovers), null when the computer does */
+  p2: InputState | null;
+  /** the Rovers man he's on: the one with the ball, the one the pass is for, or the nearest to it */
+  p2Man: Player | null;
+  p2Prev: boolean;
+  /** pressed this step */
+  p2Press: boolean;
+  /** how long he's held the button with the ball at his feet (-1: not winding up) */
+  p2Charge: number;
   charging: boolean;
   charge: number;
   /** what the hold will be if you let go now (for the power bar): a shot, or a long pass */
@@ -464,6 +473,7 @@ export function createWorld(opts: { neutral?: boolean; opponents?: boolean; matc
     ball: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, inFlightT: 0, inNet: false, struck: false },
     goals: 0, shots: 0, saves: 0, catches: 0, claims: 0,
     prevButton: false, charging: false, charge: 0, chargeKind: 'shot',
+    p2: null, p2Man: null, p2Prev: false, p2Press: false, p2Charge: -1,
     noTouchT: 0, aftertouchT: 0, dribbleT: 0, kickDx: 0, kickDy: 1,
     resetT: 0, message: '', messageT: 0,
     events: [],
@@ -1225,9 +1235,20 @@ function volley(w: World, sx: number, sy: number) {
   say(w, header ? 'HEADER!' : 'VOLLEY!', 0.8);
 }
 
-export function step(w: World, rawInput: InputState) {
+export function step(w: World, rawInput: InputState, p2: InputState | null = null) {
   w.prevBallX = w.ball.x; w.prevBallY = w.ball.y;
-  stepInner(w, rawInput);
+  // the second player (Rovers): which man he's on, and what his stick says
+  w.p2 = p2;
+  w.p2Press = !!p2 && p2.button && !w.p2Prev;
+  pickP2Man(w);
+  if (p2 && w.p2Man) {
+    let sx = p2.x, sy = p2.y;
+    const l = len(sx, sy);
+    if (l > 1) { sx /= l; sy /= l; }
+    ctl = { man: w.p2Man, x: sx, y: sy, moving: l > 0.15, w };
+  } else ctl = null;
+  try { stepInner(w, rawInput); } finally { ctl = null; }
+  w.p2Prev = !!p2?.button;
   refereeWatch(w);
   // a man who's been fouled is on the ground for a moment: he doesn't go anywhere (and certainly
   // not on his knees with the ball)
@@ -2138,6 +2159,13 @@ function at11(r: number, lo: number, mid: number, hi: number) {
 }
 
 function moveDefender(d: Player, tx: number, ty: number, maxSp: number) {
+  if (ctl && d === ctl.man) {
+    // the second player's man goes where his stick says; with the ball and the stick let go, he
+    // stands on it (without it, he takes up his position like the others)
+    const carrying = ctl.w.oppCarrier === d;
+    if (ctl.moving) { tx = d.x + ctl.x * 5; ty = d.y + ctl.y * 5; maxSp = topSpeed(d) * (carrying ? tuning.dribbleSpeed * 0.97 : 1); }
+    else if (carrying) { tx = d.x; ty = d.y; }
+  }
   const dx = tx - d.x, dy = ty - d.y;
   const dist = len(dx, dy);
   const want = Math.min(maxSp, dist * 2.2);
@@ -2145,6 +2173,64 @@ function moveDefender(d: Player, tx: number, ty: number, maxSp: number) {
   const tvy = dist > 0.05 ? (dy / dist) * want : 0;
   const a = Math.min(1, d.ph.accel * DT);
   d.vx += (tvx - d.vx) * a; d.vy += (tvy - d.vy) * a;
+}
+
+// ---------- two players: the second human plays for Rovers ----------
+/** the man the second player is steering this step (null: the computer plays them all) */
+let ctl: { man: Player; x: number; y: number; moving: boolean; w: World } | null = null;
+let forceTackle = false;
+
+function pickP2Man(w: World) {
+  if (!w.p2 || !w.match) { w.p2Man = null; w.p2Charge = -1; return; }
+  const b = w.ball;
+  let man: Player | null = null;
+  if (w.oppCarrier) man = w.oppCarrier;
+  else if (b.struck && w.lastTouch === 'them' && w.oppPassTarget && w.opp.includes(w.oppPassTarget)) man = w.oppPassTarget;
+  else {
+    let best: Player | null = null, bd = Infinity;
+    for (const d of w.opp) { const dd = len(d.x - b.x, d.y - b.y); if (dd < bd) { bd = dd; best = d; } }
+    const cur = w.p2Man && w.opp.includes(w.p2Man) ? w.p2Man : null;
+    // (he stays on the same man until another is clearly nearer, so it doesn't flicker)
+    man = !cur || (best && best !== cur && len(cur.x - b.x, cur.y - b.y) - bd > 2.5) ? best : cur;
+  }
+  if (man !== w.oppCarrier) w.p2Charge = -1;
+  w.p2Man = man;
+}
+
+/** where the second player's pass goes: the team-mate most in line with his stick (or the way he faces) */
+function p2Target(w: World, c: Player) {
+  const p2 = w.p2!;
+  let dx = p2.x, dy = p2.y;
+  if (len(dx, dy) < 0.15) { dx = c.fx; dy = c.fy; }
+  const dl = len(dx, dy) || 1; dx /= dl; dy /= dl;
+  let best: Player | null = null, bs = -Infinity;
+  for (const t of w.opp) {
+    if (t === c) continue;
+    const ox = t.x - c.x, oy = t.y - c.y, d = len(ox, oy) || 1;
+    const cos = (ox * dx + oy * dy) / d;
+    if (cos < 0.35 || d > 55) continue;
+    const s = cos * 3 - d / 30;
+    if (s > bs) { bs = s; best = t; }
+  }
+  return best;
+}
+
+/** the second player on the ball: tap to pass, hold to shoot (or a long ball, out of range) */
+function p2Carry(w: World, c: Player) {
+  const p2 = w.p2!;
+  if (w.p2Press) w.p2Charge = 0;
+  if (w.p2Charge < 0) return;
+  if (p2.button && w.p2Charge < tuning.maxHold) { w.p2Charge += DT; return; }
+  const hold = w.p2Charge;
+  w.p2Charge = -1;
+  const toGoal = len(c.x, c.y + HALF_L);
+  if (hold >= tuning.tapTime && toGoal < 32) { w.lastShotMove = 'p2'; oppShoot(w, c, false); return; }
+  const t = p2Target(w, c);
+  if (t) { oppPass(w, c, t, hold >= tuning.tapTime); return; }
+  // nobody that way: a big kick up the pitch the way he's facing
+  const sx = len(p2.x, p2.y) > 0.15 ? p2.x : c.fx, sy = len(p2.x, p2.y) > 0.15 ? p2.y : c.fy;
+  const sl = len(sx, sy) || 1;
+  oppClearDir(w, c, sx / sl, sy / sl);
 }
 
 function stepOpponents(w: World) {
@@ -2163,6 +2249,11 @@ function stepOpponents(w: World) {
   }
 
   if (w.match) pressTriggers(w);
+  // the second player presses near your man on the ball: his man goes in (a slide from further out)
+  if (ctl && w.p2Press && !w.oppCarrier) {
+    const car = ourCarrier(w);
+    if (car && len(car.x - ctl.man.x, car.y - ctl.man.y) < 2.6) { forceTackle = true; try { tryTackle(w, ctl.man, car); } finally { forceTackle = false; } }
+  }
   if (w.oppCarrier) { stepOppCarrier(w); return; }
   if (w.match && ((w.lastTouch === 'them' && b.struck) || w.keeper.holding)) { stepOppSupport(w); return; }
 
@@ -2566,9 +2657,12 @@ function markDistance(_w: World, t: Player, goal: { x: number; y: number }, ball
 
 function tryTackle(w: World, d: Player, c: Player) {
   const b = w.ball;
+  // the second player's man goes in when he presses the button, not when the computer would
+  const human = !!ctl && d === ctl.man;
+  if (human && !forceTackle) return;
   if (d.tackleCool > 0 || d.stunT > 0 || b.z > 0.6) return;
   const dBall = len(b.x - d.x, b.y - d.y);
-  const slider = !!has(d, 'Slide Tackler');
+  const slider = !!has(d, 'Slide Tackler') || human;
   const reach = 1.05;
   const slideReach = slider ? 2.1 : 0;
   if (dBall > Math.max(reach, slideReach)) { d.jockeyT = 0; return; }
@@ -2580,9 +2674,9 @@ function tryTackle(w: World, d: Player, c: Player) {
   // a man on a yellow stays on his feet and picks his moment (he can't afford another)
   const patience = (has(d, 'Jockey') ? 0.75 : style === 'Stopper' ? 0.06 : 0.12) + (d.yellow ? 0.35 : 0);
   const urgent = inBox(c.x, c.y) || d.y < c.y; // last chance
-  if (!loose && !urgent && d.jockeyT < patience) return;
+  if (!human && !loose && !urgent && d.jockeyT < patience) return;
   const sliding = dBall > reach; // only sliders get here from further out
-  if (sliding && (d.yellow || rand(w) > 0.08)) return; // picks his moment to go to ground (never on a yellow)
+  if (!human && sliding && (d.yellow || rand(w) > 0.08)) return; // picks his moment to go to ground (never on a yellow)
 
   const da = d.profile.attrs, ca = c.profile.attrs;
   const facingAway = (c.fx * (d.x - c.x) + c.fy * (d.y - c.y)) / (len(d.x - c.x, d.y - c.y) || 1) < -0.3;
@@ -3254,6 +3348,18 @@ function oppClear(w: World, c: Player) {
   w.events.push('clear');
 }
 
+/** the second player's big kick, the way he's pointing */
+function oppClearDir(w: World, c: Player, kx: number, ky: number) {
+  const b = w.ball;
+  const pa = c.profile.attrs;
+  const sp = 17 + pa.passing * 0.25 + pa.shotPower * 0.15;
+  b.vx = kx * sp; b.vy = ky * sp; b.vz = 7.5 + rand(w) * 2; b.spin = 0;
+  w.lastKick = null;
+  releaseOpp(w, c);
+  w.clearances++;
+  w.events.push('clear');
+}
+
 /** move one of theirs (not the carrier) and turn him to the ball */
 function runOpp(w: World, d: Player, tx: number, ty: number, maxSp: number) {
   if (d.stunT > 0) { d.vx *= 0.94; d.vy *= 0.94; }
@@ -3807,6 +3913,8 @@ function oppAttack(w: World, c: Player) {
   b.vx = c.vx; b.vy = c.vy; b.vz = 0; b.spin = 0; b.struck = false;
 
   if (contactChallenge(w, c)) return;
+  // the second player has him: he passes and shoots, not the computer
+  if (ctl && ctl.man === c) { p2Carry(w, c); return; }
   // the man the cutback was for: first time, no touch
   if (w.oneTouchFor === c) {
     w.oneTouchFor = null;

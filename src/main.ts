@@ -6,6 +6,11 @@ import { GameAudio } from './audio';
 import { DT, tuning } from './sim/constants';
 import { cpuInput, newAutopilot } from './sim/autopilot';
 import { Recorder, capture, apply, type Snap } from './replay';
+import { PlayMenu, type Mode } from './playMenu';
+import { OnlineGuest, OnlineHost, type HostMsg } from './net/online';
+import { SyncGuest, SyncHost } from './net/sync';
+import { physicsFor } from './sim/profile';
+import type { InputState } from './sim/world';
 import { applyLineup, clockLabel, createWorld, cycleSystem, injuryNews, HALF_LENGTHS, resetPositions, restartMatch, setMatchLength, step } from './sim/world';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -99,6 +104,8 @@ hud.onWeatherTap = nextWeather;
 }
 
 addEventListener('keydown', (e) => {
+  // online, on the other player's computer: the host runs the match (restarts, line-ups, length...)
+  if (mode === 'guest' && /^[rRtTcCpPlLiI]$/.test(e.key)) return;
   if (e.key === 'n' || e.key === 'N') nextTime();
   if (e.key === 'f' || e.key === 'F') nextWeather();
   if (e.key === 'g' || e.key === 'G') gui._hidden ? gui.show() : gui.hide();
@@ -256,15 +263,24 @@ const shownSubs = new WeakSet<object>();
 /** when the final whistle went (so a held button doesn't skip straight past the stats) */
 let fullAt = -1;
 function frame(now: number) {
+  lastEvents = [];
+  frameInner(now);
+  // online, hosting: what changed this frame goes to the other computer
+  if (mode === 'host' && hostNet?.canSend()) {
+    hostNet.send({ p: hostSync.diff(), ev: lastEvents, m: { shot: scene.shot, introT: intro, replay: !!replay, look: [scene.time, scene.weather] } });
+  }
+}
+function frameInner(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   countFrame(dt);
   input.poll();
+  if (mode === 'guest') { guestFrame(dt); requestAnimationFrame(frame); return; }
   audio.frame(world, dt, intro >= 0 || !!replay || hud.team.open || (hud.stats.manual && world.phase !== 'full'));
   // the first match: the intro
   if (firstFrame) { firstFrame = false; if (world.match) pickSide(); }
   // the button skips the intro or a replay (once it's been let go of since)
-  const btn = intro >= 0 || replay ? input.peekButton() : true;
+  const btn = intro >= 0 || replay ? input.peekAny() : true;
   if ((intro >= 0 || replay) && btn && !showBtn) { skipShow(); input.read(); }
   showBtn = btn;
 
@@ -300,19 +316,23 @@ function frame(now: number) {
   while (acc >= DT) {
     const human = input.read();
     const inp = cpu ? cpuInput(world, pilot) : human;
+    // the second player: on this computer, or online
+    const p2raw = mode === 'local' ? input.readP2() : mode === 'host' ? hostNet?.input() ?? null : null;
     // full time: the kick button starts a rematch (works on touch too)
     if (world.phase === 'full') { if (fullAt < 0) fullAt = world.t; } else fullAt = -1;
-    if (world.match && world.phase === 'full' && world.t - fullAt > 1.2 && human.button && !world.prevButton) { newMatch(); hud.stats.manual = false; }
+    if (world.match && world.phase === 'full' && world.t - fullAt > 1.2 && ((human.button && !world.prevButton) || (mode === 'local' && p2raw?.button && !world.p2Prev))) { newMatch(); hud.stats.manual = false; }
     // the game waits while you look at the stats mid-match
     if ((hud.stats.manual && world.phase !== 'full') || hud.team.open) { world.prevButton = inp.button; acc -= DT; continue; }
     // the TV camera looks at the pitch side-on: your stick turns with it
     const yaw = scene.photoMode === 0 && !cpu ? scene.camYaw : 0;
-    const moved = Math.abs(yaw) > 0.01 ? { ...inp, x: inp.x * Math.cos(yaw) - inp.y * Math.sin(yaw), y: inp.x * Math.sin(yaw) + inp.y * Math.cos(yaw) } : inp;
+    const moved = turnStick(inp, yaw);
+    const p2 = p2raw && mode === 'local' ? turnStick(p2raw, scene.photoMode === 0 ? scene.camYaw : 0) : p2raw;
     const goalsBefore = world.goals, againstBefore = world.against;
-    step(world, moved);
+    step(world, moved, p2);
     acc -= DT;
     stepN++;
     events.push(...world.events);
+    lastEvents.push(...world.events);
     audio.step(world);
     rec.record(world, stepN);
     // your man's been helped off injured: the team sheet, to pick his replacement (unless the
@@ -355,6 +375,100 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+/** a stick turned with the camera (the TV camera looks at the pitch side-on) */
+function turnStick(i: InputState, yaw: number): InputState {
+  return Math.abs(yaw) > 0.01 ? { ...i, x: i.x * Math.cos(yaw) - i.y * Math.sin(yaw), y: i.x * Math.sin(yaw) + i.y * Math.cos(yaw) } : i;
+}
+
+// ---- who's playing: 1 player, 2 on this computer, or online (host / join with a code) ----
+let mode: Mode = 'solo';
+let lastEvents: string[] = [];
+let hostNet: OnlineHost | null = null;
+let guestNet: OnlineGuest | null = null;
+const hostSync = new SyncHost(world);
+let guestSync: SyncGuest | null = null;
+const menu = new PlayMenu(hudRoot);
+hud.onPlayTap = () => menu.toggle();
+menu.onPick = (m, code) => { void setMode(m, code); };
+async function setMode(m: Mode, code?: string) {
+  // leaving a match you joined: your own game again, from scratch
+  if (mode === 'guest') { guestNet?.stop(); location.reload(); return; }
+  if (mode === 'host' && m !== 'host') { hostNet?.stop(); hostNet = null; }
+  if (m === 'solo' || m === 'local') {
+    mode = m;
+    input.versus = m === 'local';
+    hud.setPlayers(m === 'local' ? '👥 2P' : '👥 1P');
+    menu.setStatus(m === 'local' ? 'Two players: player 2 (light blue ring) is Rovers' : '');
+    menu.toggle(false);
+    return;
+  }
+  input.versus = false;
+  if (m === 'host') {
+    if (hostNet) { menu.setStatus(`Your code: ${hostNet.code} · send it to player 2`); return; }
+    menu.setStatus('Setting up…');
+    const h = new OnlineHost();
+    h.onJoin = () => hostSync.reset();
+    h.onStatus = (t, on) => { menu.setStatus(t); hud.setPlayers(on ? '👥 Online' : `👥 ${h.code}`); };
+    try {
+      await h.start();
+      hostNet = h; mode = 'host';
+      hud.setPlayers(`👥 ${h.code}`);
+      menu.setStatus(`Your code: ${h.code} · send it to player 2. Play on until they join`);
+    } catch (e) { menu.setStatus(`Couldn't start an online match: ${(e as Error).message ?? e}`); h.stop(); }
+    return;
+  }
+  // join
+  menu.setStatus('Looking for the match…');
+  const g = new OnlineGuest();
+  g.onStatus = (t, on) => { menu.setStatus(t); hud.setPlayers(on ? '👥 Rovers' : '👥 Offline'); if (!on) { menu.toggle(true); } };
+  try {
+    await g.join(code ?? '');
+    guestNet = g; mode = 'guest';
+    if (hud.team.open) hud.team.toggle(world, false);
+    endReplay(); if (intro >= 0) endIntro();
+    if (cpu) toggleCpu();
+    hud.stats.manual = false;
+    guestSync = new SyncGuest(world);
+    menu.toggle(false);
+    hud.setPlayers('👥 Rovers');
+  } catch (e) { menu.setStatus(`${(e as Error).message ?? e}`); g.stop(); }
+}
+
+/** online, on the other player's computer: send the stick, draw the host's match */
+let guestLook = '';
+function guestFrame(dt: number) {
+  const i = turnStick(input.read(), scene.photoMode === 0 ? scene.camYaw : 0);
+  guestNet!.send({ x: i.x, y: i.y, b: i.button });
+  const events: string[] = [];
+  const goalsBefore = world.goals, againstBefore = world.against;
+  let meta: HostMsg['m'] | null = null;
+  for (const msg of guestNet!.inbox.splice(0)) {
+    guestSync!.apply(msg.p);
+    guestSync!.each((o) => { const p = o as { profile?: Parameters<typeof physicsFor>[0]; ph?: unknown }; if (p.profile && (p.profile as { attrs?: unknown }).attrs && !p.ph) p.ph = physicsFor(p.profile); });
+    // the sounds: each step's events as they happened
+    const saved = world.events;
+    world.events = msg.ev as typeof world.events;
+    audio.step(world);
+    world.events = saved;
+    events.push(...msg.ev);
+    meta = msg.m;
+  }
+  if (meta) {
+    scene.shot = meta.shot as typeof scene.shot;
+    scene.introT = Math.max(0, meta.introT);
+    hud.setReplay(meta.replay);
+    const look = meta.look.join();
+    if (look !== guestLook) { guestLook = look; setLook(meta.look[0] as (typeof TIMES)[number], meta.look[1] as (typeof WEATHERS)[number]); }
+  }
+  if (world.match && (world.goals > goalsBefore || world.against > againstBefore)) {
+    const sc = world.celebrate?.scorer;
+    hud.lowerThird(`TFC <b>${world.goals}–${world.against}</b> ROVERS`, `${sc ? `#${sc.num} ${sc.profile.name}` : 'Own goal'} · ${clockLabel(world).min}`, world.goals > goalsBefore ? 'us' : 'them');
+  }
+  audio.frame(world, dt, meta?.replay ?? false);
+  scene.update(world, dt, events);
+  hud.update(world);
+}
 
 // handy for debugging in the browser console
 Object.assign(window as unknown as Record<string, unknown>, { world, tuning, scene, step, audio });

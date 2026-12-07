@@ -7,6 +7,16 @@ import type { InputState } from './sim/world';
  */
 export class Input {
   private keys = new Set<string>();
+  /** physical keys (to tell the right Shift from the left) */
+  private codes = new Set<string>();
+  /**
+   * Two players on one computer: player 1 on WASD + Space (Q: keeper), player 2 on the arrows +
+   * Enter or right Shift. Gamepads: with two, the first is player 1's and the second player 2's;
+   * with one, it's player 2's (player 1 on the keyboard).
+   */
+  versus = false;
+  private p2Latched = false;
+  private p2WasDown = false;
   private touchStick = { active: false, id: -1, ox: 0, oy: 0, x: 0, y: 0 };
   private touchButtonIds = new Set<number>();
   private latchedPress = false;
@@ -24,10 +34,12 @@ export class Input {
     }
     addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+      if (this.versus && (e.code === 'Enter' || e.code === 'ShiftRight' || e.code === 'NumpadEnter')) e.preventDefault();
       this.keys.add(e.key.toLowerCase());
+      this.codes.add(e.code);
     });
-    addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
-    addEventListener('blur', () => this.keys.clear());
+    addEventListener('keyup', (e) => { this.keys.delete(e.key.toLowerCase()); this.codes.delete(e.code); });
+    addEventListener('blur', () => { this.keys.clear(); this.codes.clear(); });
 
     const opts = { passive: false } as const;
     addEventListener('touchstart', (e) => this.onTouch(e, 'start'), opts);
@@ -83,6 +95,49 @@ export class Input {
     const gk = this.rawGk();
     if (gk && !this.gkWasDown) this.latchedGk = true;
     this.gkWasDown = gk;
+    const d2 = this.rawP2Button();
+    if (d2 && !this.p2WasDown) this.p2Latched = true;
+    this.p2WasDown = d2;
+  }
+
+  /** is either player's button down (to skip a replay, start a rematch)? */
+  peekAny() { return this.peekButton() || (this.versus && (this.rawP2Button() || this.p2Latched)); }
+
+  /** player 2 (two players on one computer): the arrows + Enter / right Shift, or his gamepad */
+  readP2(): InputState {
+    let x = 0, y = 0;
+    const k = this.keys;
+    if (k.has('arrowleft')) x -= 1;
+    if (k.has('arrowright')) x += 1;
+    if (k.has('arrowup')) y += 1;
+    if (k.has('arrowdown')) y -= 1;
+    const pad = this.pads()[1];
+    if (pad) {
+      const ax = pad.axes[0] ?? 0, ay = pad.axes[1] ?? 0;
+      if (Math.hypot(ax, ay) > 0.2) { x = ax; y = -ay; }
+      if (pad.buttons[14]?.pressed) x = -1;
+      if (pad.buttons[15]?.pressed) x = 1;
+      if (pad.buttons[12]?.pressed) y = 1;
+      if (pad.buttons[13]?.pressed) y = -1;
+    }
+    const l = Math.hypot(x, y);
+    if (l > 1) { x /= l; y /= l; }
+    const button = this.rawP2Button() || this.p2Latched;
+    this.p2Latched = false;
+    return { x, y, button };
+  }
+
+  private rawP2Button() {
+    const c = this.codes;
+    return c.has('Enter') || c.has('NumpadEnter') || c.has('ShiftRight') || !!this.pads()[1]?.buttons[0]?.pressed;
+  }
+
+  /** the gamepads: [player 1's, player 2's] (either may be missing) */
+  pads(): [Gamepad | null, Gamepad | null] {
+    const all = Array.from(navigator.getGamepads?.() ?? []).filter((p): p is Gamepad => !!p && p.connected);
+    if (!this.versus) return [all[0] ?? null, null];
+    if (all.length >= 2) return [all[0], all[1]];
+    return [null, all[0] ?? null];
   }
 
   /** is the button down (or tapped since the last read)? without using up the tap */
@@ -91,10 +146,11 @@ export class Input {
   read(): InputState {
     let x = 0, y = 0;
     const k = this.keys;
-    if (k.has('arrowleft') || k.has('a')) x -= 1;
-    if (k.has('arrowright') || k.has('d')) x += 1;
-    if (k.has('arrowup') || k.has('w')) y += 1;
-    if (k.has('arrowdown') || k.has('s')) y -= 1;
+    const arrows = !this.versus;
+    if ((arrows && k.has('arrowleft')) || k.has('a')) x -= 1;
+    if ((arrows && k.has('arrowright')) || k.has('d')) x += 1;
+    if ((arrows && k.has('arrowup')) || k.has('w')) y += 1;
+    if ((arrows && k.has('arrowdown')) || k.has('s')) y -= 1;
 
     const pad = this.pad();
     if (pad) {
@@ -122,7 +178,7 @@ export class Input {
   private rawButton() {
     const k = this.keys;
     const pad = this.pad();
-    return k.has(' ') || k.has('k') || k.has('enter') || this.touchButtonIds.size > 0 || !!pad?.buttons[0]?.pressed;
+    return k.has(' ') || k.has('k') || (!this.versus && k.has('enter')) || this.touchButtonIds.size > 0 || !!pad?.buttons[0]?.pressed;
   }
 
   /** Q, gamepad Y, or the GK button on touch: switch to / from your keeper */
@@ -130,9 +186,5 @@ export class Input {
     return this.keys.has('q') || this.gkTouch || !!this.pad()?.buttons[3]?.pressed;
   }
 
-  private pad(): Gamepad | null {
-    const pads = navigator.getGamepads?.() ?? [];
-    for (const p of pads) if (p && p.connected) return p;
-    return null;
-  }
+  private pad(): Gamepad | null { return this.pads()[0]; }
 }
