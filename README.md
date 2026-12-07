@@ -76,6 +76,30 @@ Ideas taken from positional play (Guardiola, Arteta) and De Zerbi's build-up, ap
   - `npm run midfield` measures, for each side: passes per spell of possession, the share of spells with 5 or more passes, line-breaking passes per 100 completed passes, receptions between the lines per 100, the man on the ball's open, forward and beyond-midfield options, up-back-through moves, passes lost in your own half, shots and goals.
   - In CPU-vs-CPU tests, the CPU playing your team receives between the lines a little more often and plays up-back-through more often. It also loses slightly more passes in its own half, and possessions are a little shorter.
 
+## Fatigue: legs, technique and concentration (`npm run fatigue`)
+
+Two kinds of tiredness:
+
+- **Sprint energy (seconds):** a few seconds of full sprint, set by stamina. Sprinting empties it, jogging refills it at
+  about 60% of the rate. Empty: 12% off his top speed until it comes back.
+- **Match fitness (100% → never below 35%):** drains all match, fastest when sprinting, hardly at all walking. Low stamina
+  tires faster, the Engine trait 30% slower. Half time gives back 6%; a substitute comes on at 100%. A tired man
+  sprinting has a small, growing chance of a knock, and the managers take off their tiredest players.
+
+What fitness costs him:
+
+- **Legs:** up to 8% off pace and acceleration, up to 40% off his sprint energy.
+- **Technique (new):** below 90% fit it starts to show, and at 40% it's at its worst: passes and crosses up to 35% less
+  accurate, shots and headers up to 30%, a heavier first touch (25%), heavy touches more often, a little slower to turn
+  (8%) and a little less on his shot (4%). Rovers' passes and shots tire the same way.
+- **Concentration (new):** a tired midfielder or forward heading back towards his own goal jogs instead of sprinting,
+  up to 30% slower (a hard worker, high work rate, much less). Not the defenders or the holding midfielder, and never
+  when he's going for the ball.
+
+Over 16 CPU vs CPU matches: pass completion goes from 84.4% in the first quarter of the match to 82.6% in the last (it
+didn't drop at all before), and the last sixth of the match is the highest-scoring, with 21% of the goals (real football:
+about 22% of goals in the last 15 minutes).
+
 ## Attackers off the ball: runs in behind, through balls, two up front (`npm run attack`)
 
 Measured over 30 CPU vs CPU matches (6 against each Rovers system, plus 6 with your side in a 4-4-2), before → after:

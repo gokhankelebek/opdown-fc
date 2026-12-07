@@ -623,14 +623,48 @@ function topSpeed(p: Player) {
   return p.ph.runSpeed * (p.energy > 0 ? 1 : 0.88);
 }
 
-/** what the match has taken out of his legs: pace and acceleration down up to 8%, sprint stamina up to 40% */
+/**
+ * What the match has taken out of him. His legs: pace and acceleration down up to 8%, sprint stamina
+ * up to 40%. And his head and technique (tired legs make tired decisions): passes, crosses, shots
+ * and headers up to a third less accurate, a heavier first touch, slower to turn and a softer strike.
+ */
 function tire(p: Player) {
   if (p.limpT && p.limpT > 0) { p.ph.runSpeed *= 0.86; p.ph.accel *= 0.86; }
   if (p.fit >= 0.999) return;
   const f = clamp((p.fit - 0.4) / 0.6, 0, 1);
+  const k = tiredness(p);
   p.ph.runSpeed *= 0.92 + 0.08 * f;
   p.ph.accel *= 0.92 + 0.08 * f;
   p.ph.staminaSec *= 0.6 + 0.4 * f;
+  p.ph.passError *= 1 + 0.35 * k;
+  p.ph.crossError *= 1 + 0.35 * k;
+  p.ph.finishError *= 1 + 0.3 * k;
+  p.ph.headerError *= 1 + 0.3 * k;
+  p.ph.firstTouchPush *= 1 + 0.25 * k;
+  p.ph.heavyTouchSpeed *= 1 - 0.15 * k;
+  p.ph.turnRate *= 1 - 0.08 * k;
+  p.ph.shotSpeed *= 1 - 0.04 * k;
+}
+
+/** how tired he is for his technique and concentration: 0 fresh (above 90% fit) to 1 spent (40%) */
+export function tiredness(p: Player) {
+  return clamp((0.9 - p.fit) / 0.5, 0, 1);
+}
+
+/**
+ * Tired legs track back less hard: a midfielder or forward who's spent jogs back towards his own goal
+ * instead of sprinting (the hard workers less so). Defenders, and anyone going for the ball, don't.
+ */
+function trackBackMul(w: World, p: Player, side: Side, tx: number, ty: number) {
+  const k = tiredness(p);
+  if (k <= 0 || !w.match) return 1;
+  if (len(tx - w.ball.x, ty - w.ball.y) < 4) return 1; // going for the ball: he finds the legs
+  const dir = side === 'us' ? 1 : -1;
+  if ((p.y - ty) * dir < 3) return 1; // not heading back towards his own goal
+  const role = zoneOf(w, side, p)?.role;
+  if (!role || role === 'CB' || role === 'FB' || role === 'DM') return 1;
+  const graft = clamp((p.profile.attrs.workRate - 5) / 15, 0, 1);
+  return 1 - 0.3 * k * (1 - 0.6 * graft);
 }
 
 /** match fitness lost per second of game time at an ordinary work rate (set each step from the match length) */
@@ -1057,6 +1091,7 @@ function stepTeammates(w: World) {
     const d = len(dx, dy);
     // arrive smoothly instead of stopping dead
     if (t.reactT && t.reactT > 0) { t.reactT -= DT; maxSp *= 0.3; }
+    if (w.passTarget !== t) maxSp *= trackBackMul(w, t, 'us', tx, ty);
     const want = Math.min(maxSp, d * 2);
     const tvx = d > 0.05 ? (dx / d) * want : 0;
     const tvy = d > 0.05 ? (dy / d) * want : 0;
@@ -1282,7 +1317,8 @@ export function step(w: World, rawInput: InputState, p2: InputState | null = nul
     if (l > 1) { sx /= l; sy /= l; }
     ctl = { man: w.p2Man, x: sx, y: sy, moving: l > 0.15, w };
   } else ctl = null;
-  try { stepInner(w, rawInput); } finally { ctl = null; }
+  moveWorld = w;
+  try { stepInner(w, rawInput); } finally { ctl = null; moveWorld = null; }
   w.p2Prev = !!p2?.button;
   refereeWatch(w);
   // a man who's been fouled is on the ground for a moment: he doesn't go anywhere (and certainly
@@ -2239,6 +2275,7 @@ function caughtFacing(defs: Player[], runner: Player, dir: number) {
 
 function moveDefender(d: Player, tx: number, ty: number, maxSp: number) {
   if (d.reactT && d.reactT > 0) { d.reactT -= DT; maxSp *= 0.3; }
+  if (moveWorld && moveWorld.oppCarrier !== d) maxSp *= trackBackMul(moveWorld, d, 'them', tx, ty);
   if (ctl && d === ctl.man) {
     // the second player's man goes where his stick says; with the ball and the stick let go, he
     // stands on it (without it, he takes up his position like the others)
@@ -2258,6 +2295,8 @@ function moveDefender(d: Player, tx: number, ty: number, maxSp: number) {
 // ---------- two players: the second human plays for Rovers ----------
 /** the man the second player is steering this step (null: the computer plays them all) */
 let ctl: { man: Player; x: number; y: number; moving: boolean; w: World } | null = null;
+/** the world being stepped (for the movement helpers that aren't handed it) */
+let moveWorld: World | null = null;
 let forceTackle = false;
 
 function pickP2Man(w: World) {
@@ -3326,7 +3365,7 @@ function oppPass(w: World, c: Player, t: Player, forceLoft = false, point?: { x:
   let pr = Infinity;
   for (const m of w.team) pr = Math.min(pr, len(m.x - c.x, m.y - c.y));
   const rushed = pr < 2.5 ? 1 + (2.5 - pr) * 0.8 : 1;
-  const err = at11(c.profile.attrs.passing, 0.1, 0.045, 0.02) * far * rushed * (rand(w) * 2 - 1);
+  const err = at11(c.profile.attrs.passing, 0.1, 0.045, 0.02) * far * rushed * (1 + 0.35 * tiredness(c)) * (rand(w) * 2 - 1);
   const r = turnDir(dx, dy, err);
   w.oppPassAll++;
   if (lofted && d > 25) w.oppLong++;
@@ -3364,7 +3403,7 @@ function oppShoot(w: World, c: Player, header: boolean, tag?: string) {
   const a = c.profile.attrs;
   // headers are much harder to place than shots (real conversion is around one in ten)
   // headers and first-time finishes are much harder to place than a shot after a touch
-  const err = (at11(header ? a.heading : a.finishing, 0.22, 0.12, 0.06) * (header ? 2.2 : tag === 'cutback' ? 1.6 : tag === 'volley' ? 1.2 : 1) + (d / 20) * (d / 20) * tuning.shotErrorAt20) * (rand(w) * 2 - 1);
+  const err = (at11(header ? a.heading : a.finishing, 0.22, 0.12, 0.06) * (header ? 2.2 : tag === 'cutback' ? 1.6 : tag === 'volley' ? 1.2 : 1) + (d / 20) * (d / 20) * tuning.shotErrorAt20) * (1 + 0.3 * tiredness(c)) * (rand(w) * 2 - 1);
   const r = turnDir(dx, dy, err);
   const sp = header ? c.ph.headerSpeed * (0.55 + rand(w) * 0.2) : c.ph.shotSpeed * (0.88 + rand(w) * 0.12);
   b.vx = r.x * sp; b.vy = r.y * sp;
