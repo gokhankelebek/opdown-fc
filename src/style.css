@@ -35,7 +35,8 @@ body { touch-action: none; -webkit-user-select: none; user-select: none; }
 .power .fill.shot { background: var(--gold); }
 .power .fill.long { background: #9be79b; }
 
-.stick, .kick, .gk { display: none; }
+.stick, .kick, .gk, .swapbtn { display: none; }
+.touch .swapbtn { display: block; position: absolute; right: 150px; bottom: 112px; width: 58px; height: 58px; border-radius: 50%; border: 3px solid var(--ink); background: #2f9e6b; color: #fff; font-family: 'Press Start 2P', monospace; font-size: 9px; box-shadow: 0 4px 0 var(--ink); }
 .touch .gk { display: block; position: absolute; right: 156px; bottom: 40px; width: 58px; height: 58px; border-radius: 50%; border: 3px solid var(--ink); background: #8a4fe0; color: #fff; font-family: 'Press Start 2P', monospace; font-size: 11px; box-shadow: 0 4px 0 var(--ink); }
 .touch .gk.active { background: #fff; color: #8a4fe0; }
 .card .gktag { margin-left: 6px; padding: 1px 6px; border-radius: 5px; background: #8a4fe0; color: #fff; font-size: 11px; }

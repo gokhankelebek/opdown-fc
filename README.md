@@ -248,7 +248,7 @@ Live at **https://topdown-fc.vercel.app** (every push to `main` on GitHub deploy
 The 👥 chip (top right) picks who's playing:
 
 - **1 player**: you are TFC against the computer, as before.
-- **2 players · this computer**: player 1 is TFC on `WASD` + `Space` (`Q` keeper), player 2 is Rovers on the
+- **2 players · this computer**: player 1 is TFC on `WASD` + `Space` (`Q` keeper, `E` switch player), player 2 is Rovers on the
   `arrows` + `Enter` (or right `Shift`). Gamepads: with two plugged in, one each; with one, it's player 2's
   (player 1 stays on the keyboard). Either button starts the rematch at full time.
 - **Online · host a match** (title screen → Players, or the 👥 chip): you are TFC and get a 4-letter code and a
@@ -688,6 +688,27 @@ When the final whistle goes, a stats screen opens; **Space** / **KICK** (or its 
 - **How Rovers attacked**: how often they ran each move (counters, runs in behind, overloads, cutbacks…) and the shots and goals each brought.
 
 xG uses a simple angle-and-distance model: about 0.6 from the six-yard box, 0.15–0.2 from the penalty spot, under 0.1 from the edge of the box; headers count about 60%, penalties 0.76. The stats only watch the match, so they never change how it plays. `npm run stats` plays 8 matches and checks the sheet adds up (goals, shots, passes, possession, scorers, ratings, every shot has a result).
+
+## Winning the ball back (`npm run winback`)
+
+- **Who you're put on when they have it.** Control no longer just goes to the man nearest the ball,
+  who is often behind their carrier and can only chase. It goes to the man who can get **in the
+  carrier's way** soonest: a stride goal-side of him, on the line he's running (half his running
+  direction, half the line to your goal). A man already in front of him wins; a man behind him is
+  picked only if nobody can get in front. While their pass travels, you get whoever can cut it out
+  or be on the receiver's goal side as it arrives. It doesn't jump away while you're right on the
+  carrier or mid-challenge, and only for a clearly better man (`defSwitchMargin`, 0.25 s).
+- **Switch yourself:** **E** (gamepad **X** or **LB**, the green **SWAP** button on touch). When they
+  have it: the best-placed man (or the next best if that's already you). Otherwise: the next man to
+  the ball. Not while the ball is at your feet.
+- **Tackling is more forgiving.** Running into their man: 34% → 42% on Normal (48% Easy, 37% Hard),
+  a second go comes sooner (0.45 s) and you lose less speed when it fails; fewer fouls from it.
+  Pressing the button near him: standing tackle out to 1.45 m (was 1.15; further is a slide), 36% →
+  50% on Normal (56% Easy, 45% Hard), next try after 0.5 s.
+- Player 2 (Rovers) gets the same: when TFC has the ball he's put on the Rovers man who can get in the way.
+- Measured, CPU on your side, 6 matches: you're on the best-placed man 77% of their time on the ball
+  (was 33%), goal-side of the carrier 58% (was 19%); Rovers have it 63 s a match (was 75), shots 7.2
+  (was 10.2), won back 4.3 a match (was 3.5).
 
 ## Area control (spacing)
 

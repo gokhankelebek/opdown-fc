@@ -26,7 +26,7 @@ function passScene(mateY: number, mateX: number) {
 }
 {
   const w = createWorld({ match: true }); w.setPiece = null;
-  for (const t of w.team) { t.y = -15; t.x = (t.num % 2 ? 1 : -1) * (8 + t.num); }
+  for (const t of w.team) { t.y = -15; t.x = (t.num % 2 ? 1 : -1) * (16 + t.num); } // wide: nobody near enough to cut the pass out
   const c = w.opp.find((o) => o.num === 8)!, st = w.opp.find((o) => o.num === 9)!;
   c.x = 0; c.y = 5; st.x = 2; st.y = -30;
   w.ball.x = c.x; w.ball.y = c.y - 0.5; w.ball.struck = false; w.oppCarrier = c; w.lastTouch = 'them';

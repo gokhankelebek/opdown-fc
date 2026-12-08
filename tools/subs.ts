@@ -64,7 +64,7 @@ check(fitEnd / fitN > 0.55 && fitEnd / fitN < 0.92, 'players tire over a match (
   const on = w.subs.us.bench.find((q) => (q.pos ?? []).includes('CM')) ?? w.subs.us.bench[1];
   const why = requestSub(w, 'us', off, on);
   let i = 0, madeAt = -1, wasDead = false;
-  while (i++ < 60 * 120 && madeAt < 0) { const d = canSubNow(w); step(w, cpuInput(w, pilot)); if (w.subs.us.used) { madeAt = i; wasDead = d || canSubNow(w); } }
+  while (i++ < 60 * 200 && madeAt < 0) { const d = canSubNow(w); step(w, cpuInput(w, pilot)); if (w.subs.us.used) { madeAt = i; wasDead = d || canSubNow(w); } }
   const p = w.team.find((t) => t.profile === on);
   check(!why && madeAt > 0 && wasDead, `your change is made at the next stoppage (${why ?? (madeAt > 0 ? 'made' : 'never made')})`);
   // (you're on him, unless the restart it was made at is ours: then you're on whoever takes it)

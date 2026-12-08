@@ -24,10 +24,17 @@ export class Input {
   private gkTouch = false;
   private latchedGk = false;
   private gkWasDown = false;
+  private swapTouch = false;
+  private latchedSwap = false;
+  private swapWasDown = false;
 
   readonly isTouch = matchMedia('(pointer: coarse)').matches;
 
-  constructor(private stickEl: HTMLElement, private knobEl: HTMLElement, private kickEl: HTMLElement, gkEl?: HTMLElement) {
+  constructor(private stickEl: HTMLElement, private knobEl: HTMLElement, private kickEl: HTMLElement, gkEl?: HTMLElement, swapEl?: HTMLElement) {
+    if (swapEl) {
+      swapEl.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); this.swapTouch = true; this.latchedSwap = true; }, { passive: false });
+      swapEl.addEventListener('touchend', (e) => { e.preventDefault(); e.stopPropagation(); this.swapTouch = false; }, { passive: false });
+    }
     if (gkEl) {
       gkEl.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); this.gkTouch = true; this.latchedGk = true; }, { passive: false });
       gkEl.addEventListener('touchend', (e) => { e.preventDefault(); e.stopPropagation(); this.gkTouch = false; }, { passive: false });
@@ -95,6 +102,9 @@ export class Input {
     const gk = this.rawGk();
     if (gk && !this.gkWasDown) this.latchedGk = true;
     this.gkWasDown = gk;
+    const sw = this.rawSwap();
+    if (sw && !this.swapWasDown) this.latchedSwap = true;
+    this.swapWasDown = sw;
     const d2 = this.rawP2Button();
     if (d2 && !this.p2WasDown) this.p2Latched = true;
     this.p2WasDown = d2;
@@ -172,13 +182,21 @@ export class Input {
     this.latchedPress = false;
     const keeper = this.rawGk() || this.latchedGk;
     this.latchedGk = false;
-    return { x, y, button, keeper };
+    const swap = this.rawSwap() || this.latchedSwap;
+    this.latchedSwap = false;
+    return { x, y, button, keeper, swap };
   }
 
   private rawButton() {
     const k = this.keys;
     const pad = this.pad();
     return k.has(' ') || k.has('k') || (!this.versus && k.has('enter')) || this.touchButtonIds.size > 0 || !!pad?.buttons[0]?.pressed;
+  }
+
+  /** E, gamepad X or LB, or the SWITCH button on touch: change player */
+  private rawSwap() {
+    const pad = this.pad();
+    return this.keys.has('e') || this.swapTouch || !!pad?.buttons[2]?.pressed || !!pad?.buttons[4]?.pressed;
   }
 
   /** Q, gamepad Y, or the GK button on touch: switch to / from your keeper */

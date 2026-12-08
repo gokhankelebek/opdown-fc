@@ -18,6 +18,7 @@ export class Hud {
   readonly knob: HTMLElement;
   readonly kick: HTMLElement;
   readonly gk: HTMLElement;
+  readonly swap: HTMLElement;
   private radar: HTMLCanvasElement;
   private rctx: CanvasRenderingContext2D;
   /** M toggles the radar */
@@ -99,14 +100,15 @@ export class Hud {
       <div class="lower3"><div class="l3top"></div><div class="l3sub"></div></div>
       <button class="helpchip" aria-label="Controls">${isTouch ? '?' : '<b>H</b> help'}</button>
       <div class="help">${isTouch
-        ? '<h3>Controls</h3><ul><li><b>Left thumb</b> run</li><li><b>KICK</b> tap = pass · hold = shoot (or a longer pass)</li><li>Steer right after a shot to curl it</li><li><b>GK</b> take the keeper</li><li><b>TEAM</b> line-ups, profiles and substitutions (or tap the player card)</li><li>Tap the Rovers bar to change their system · tap the radar to enlarge it</li><li>The chips at the top: time of day and weather</li></ul><p>Tap <b>?</b> to close</p>'
-        : '<h3>Controls</h3><ul><li><b>Arrows / WASD</b> run</li><li><b>Space</b> tap = pass · hold = shoot, or away from goal a longer pass (the longer you hold, the longer it goes)</li><li>Steer right after a shot = <b>aftertouch</b></li><li>After a pass you control the receiver</li><li>Press as a high ball arrives = <b>volley / header</b></li></ul><ul class="keys"><li><b>Q</b> keeper</li><li><b>C</b> CPU vs CPU</li><li><b>I</b> stats</li><li><b>P</b> team sheet &amp; subs</li><li><b>U</b> sound on / off</li><li><b>1–6</b> camera: top, TV, low TV, end-on, tactical, player · <b>V</b> next · <b>B</b> from the other end</li><li><b>-</b> / <b>=</b> zoom · <b>[</b> / <b>]</b> tilt · <b>,</b> / <b>.</b> turn · <b>0</b> reset</li><li><b>L</b> match length</li><li><b>T</b> Rovers system</li><li><b>M</b> radar</li><li><b>O</b> quality</li><li><b>N</b> day / sunset / night</li><li><b>F</b> clear / rain / snow</li><li><b>R</b> new match</li><li><b>G</b> tuning</li></ul><p>Press <b>H</b> to close</p>'}</div>
+        ? '<h3>Controls</h3><ul><li><b>Left thumb</b> run</li><li><b>KICK</b> tap = pass · hold = shoot (or a longer pass)</li><li>Steer right after a shot to curl it</li><li><b>GK</b> take the keeper</li><li><b>SWAP</b> change player (when they have it: the one best placed to win it back)</li><li><b>TEAM</b> line-ups, profiles and substitutions (or tap the player card)</li><li>Tap the Rovers bar to change their system · tap the radar to enlarge it</li><li>The chips at the top: time of day and weather</li></ul><p>Tap <b>?</b> to close</p>'
+        : '<h3>Controls</h3><ul><li><b>Arrows / WASD</b> run</li><li><b>Space</b> tap = pass · hold = shoot, or away from goal a longer pass (the longer you hold, the longer it goes)</li><li>Steer right after a shot = <b>aftertouch</b></li><li>After a pass you control the receiver</li><li><b>E</b> (pad X / LB) change player: when they have it, the one best placed to win it back</li><li>Run into their man, or press near him, to tackle</li><li>Press as a high ball arrives = <b>volley / header</b></li></ul><ul class="keys"><li><b>Q</b> keeper</li><li><b>C</b> CPU vs CPU</li><li><b>I</b> stats</li><li><b>P</b> team sheet &amp; subs</li><li><b>U</b> sound on / off</li><li><b>1–6</b> camera: top, TV, low TV, end-on, tactical, player · <b>V</b> next · <b>B</b> from the other end</li><li><b>-</b> / <b>=</b> zoom · <b>[</b> / <b>]</b> tilt · <b>,</b> / <b>.</b> turn · <b>0</b> reset</li><li><b>L</b> match length</li><li><b>T</b> Rovers system</li><li><b>M</b> radar</li><li><b>O</b> quality</li><li><b>N</b> day / sunset / night</li><li><b>F</b> clear / rain / snow</li><li><b>R</b> new match</li><li><b>G</b> tuning</li></ul><p>Press <b>H</b> to close</p>'}</div>
       <div class="card"></div>
       <canvas class="radar" width="240" height="360" aria-label="Radar"></canvas>
       <div class="power"><span>SHOT</span><div class="bar"><div class="fill"></div></div></div>
       <div class="stick" aria-hidden="true"><div class="knob"></div></div>
       <button class="kick" aria-label="Kick">KICK</button>
       <button class="gk" aria-label="Switch to goalkeeper">GK</button>
+      <button class="swapbtn" aria-label="Change player">SWAP</button>
       <button class="statsbtn" aria-label="Match stats">STATS</button>
       <button class="teambtn" aria-label="Team sheet">${isTouch ? 'TEAM' : '<b>P</b> team'}</button>
       <button class="cpubtn" aria-label="CPU vs CPU">CPU</button>
@@ -139,6 +141,7 @@ export class Hud {
     this.knob = root.querySelector('.knob')!;
     this.kick = root.querySelector('.kick')!;
     this.gk = root.querySelector('.gk')!;
+    this.swap = root.querySelector('.swapbtn')!;
     this.radar = root.querySelector('.radar')!;
     this.rctx = this.radar.getContext('2d')!;
     // tap the radar (touch) to make it bigger / smaller

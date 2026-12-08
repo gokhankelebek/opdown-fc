@@ -50,7 +50,8 @@
     "attack": "tsx tools/attack.ts",
     "fatigue": "tsx tools/fatigue.ts",
     "difficulty": "tsx tools/difficulty.ts",
-    "wingers": "tsx tools/wingers.ts"
+    "wingers": "tsx tools/wingers.ts",
+    "winback": "tsx tools/winback.ts"
   },
   "dependencies": {
     "lil-gui": "^0.20.0",

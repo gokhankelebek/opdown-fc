@@ -20,7 +20,7 @@ const hudRoot = document.getElementById('hud')!;
 
 const isTouch = matchMedia('(pointer: coarse)').matches;
 const hud = new Hud(hudRoot, isTouch);
-const input = new Input(hud.stick, hud.knob, hud.kick, hud.gk);
+const input = new Input(hud.stick, hud.knob, hud.kick, hud.gk, hud.swap);
 const scene = new GameScene(canvas);
 // sound: the crowd, the ball and the referee (M, or the chip, to turn it off)
 const audio = new GameAudio();

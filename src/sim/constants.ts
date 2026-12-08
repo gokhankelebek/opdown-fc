@@ -57,6 +57,7 @@ export const tuning = {
   longPassRange: 28, // longer than this: lofted
   looseSpeed: 5, // a kicked ball rolling slower than this is a loose ball again
   switchMargin: 0.3, // seconds closer another player must be before control jumps to him
+  defSwitchMargin: 0.25, // when they have it: how much sooner another man must be able to get in the way
   crossHeight: 1.65, // a cross from the wing arrives at about this height
 
   // volleys & headers: press as a high ball reaches you

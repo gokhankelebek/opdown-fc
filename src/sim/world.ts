@@ -9,6 +9,8 @@ export interface InputState {
   button: boolean;
   /** switch to / from your goalkeeper (match mode) */
   keeper?: boolean;
+  /** switch to another player (the one best placed to win it back, when they have it) */
+  swap?: boolean;
 }
 
 /** what your keeper gets when you control him */
@@ -373,7 +375,7 @@ export interface World {
   /** this step: are you controlling the keeper? */
   gkActive: boolean;
   gkInput: KeeperInput | null;
-  prevKeeperBtn: boolean; prevGkButton: boolean;
+  prevKeeperBtn: boolean; prevGkButton: boolean; prevSwapBtn: boolean;
   /** winding up a throw (tap) or a kick (hold) */
   gkCharging: boolean; gkCharge: number;
   /** where each of your outfield players is told to stand this step (marking, cover, the holding man) */
@@ -503,7 +505,7 @@ export function createWorld(opts: { neutral?: boolean; opponents?: boolean; matc
     oppSystem: envSystem(), manMarks: new Map(), manMarksT: -1, oppDelivery: false,
     oppLong: 0, oppPassAll: 0, oppGkLong: 0, oppGkShort: 0,
     oppMove: null, oppCounterChecked: false, oneTouchFor: null, moveLabel: '', moveLabelT: 0, moveCounts: {}, moveShots: {}, moveGoals: {}, lastShotMove: null, highTurnovers: 0, lineSum: 0, lineN: 0, setPieceShots: 0, setPieceT: 0,
-    gkControl: false, gkActive: false, gkInput: null, prevKeeperBtn: false, prevGkButton: false, gkCharging: false, gkCharge: 0,
+    gkControl: false, gkActive: false, gkInput: null, prevKeeperBtn: false, prevGkButton: false, prevSwapBtn: false, gkCharging: false, gkCharge: 0,
     roles: new Map(), rolesT: -1, anchor: null, roleWhy: new Map(),
     stats: newStats(), lastOppShooter: null, lastOppPasser: null, oppBlocks: 0, ourFouls: 0,
     throwIn: null, throwNoTouch: null, throwBan: null, throwsTaken: { us: 0, them: 0 }, throwsKept: { us: 0, them: 0 }, keeperReleased: null,
@@ -786,12 +788,14 @@ export const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard'];
  * tackle: their chance of winning a tackle (×); keeper: how long their keeper takes to react (×);
  * read: how long their defenders take to read a ball played in behind them (×).
  */
-export const SKILL: Record<Difficulty, { err: number; shot: number; speed: number; tackle: number; keeper: number; read: number }> = {
-  easy: { err: 1.7, shot: 1.5, speed: 0.93, tackle: 0.72, keeper: 1.4, read: 1.35 },
-  normal: { err: 1.15, shot: 1.12, speed: 0.98, tackle: 0.92, keeper: 1.1, read: 1.1 },
-  hard: { err: 0.85, shot: 0.9, speed: 1.02, tackle: 1.08, keeper: 0.9, read: 0.88 },
+export const SKILL: Record<Difficulty, { err: number; shot: number; speed: number; tackle: number; keeper: number; read: number; assist: number }> = {
+  easy: { err: 1.7, shot: 1.5, speed: 0.93, tackle: 0.72, keeper: 1.4, read: 1.35, assist: 0.14 },
+  normal: { err: 1.15, shot: 1.12, speed: 0.98, tackle: 0.92, keeper: 1.1, read: 1.1, assist: 0.08 },
+  hard: { err: 0.85, shot: 0.9, speed: 1.02, tackle: 1.08, keeper: 0.9, read: 0.88, assist: 0.03 },
 };
 const skill = (w: World) => SKILL[w.match ? w.difficulty ?? 'normal' : 'normal'];
+/** the help your tackles get: none when a second person is playing Rovers (it's you against him, level) */
+const assist = (w: World) => (w.p2 ? 0 : skill(w).assist);
 
 /** how tired he is for his technique and concentration: 0 fresh (above 90% fit) to 1 spent (40%) */
 export function tiredness(p: Player) {
@@ -1326,11 +1330,83 @@ function timeToBall(t: Player, b: Ball) {
   return len(bx - t.x, by - t.y) / topSpeed(t);
 }
 
+/**
+ * How soon (seconds) man t can get in the way of carrier c running at the goal at goalY: the
+ * earliest point on the carrier's run that t reaches (a stride goal-side of the ball) before he
+ * does. A man already goal-side scores near 0; a man behind the ball can't get in front and
+ * only scores "chasing" (3 s plus his time to the carrier), so he's picked only if nobody else can.
+ */
+export function cutOffTime(t: Player, c: Player, goalY: number) {
+  const gx = -c.x, gy = goalY - c.y;
+  const gl = len(gx, gy) || 1;
+  let hx = gx / gl, hy = gy / gl;
+  const v = len(c.vx, c.vy);
+  // where he's going: half the way he's running, half the line to goal
+  if (v > 1) { hx = hx * 0.5 + (c.vx / v) * 0.5; hy = hy * 0.5 + (c.vy / v) * 0.5; const hl = len(hx, hy) || 1; hx /= hl; hy /= hl; }
+  const cs = Math.max(v, 4.5);
+  const ts = topSpeed(t);
+  for (let s = 0; s <= 3; s += 0.1) {
+    const sx = c.x + hx * cs * s, sy = c.y + hy * cs * s;
+    if (Math.abs(sy) > HALF_L) break;
+    if (len(sx + hx * 0.8 - t.x, sy + hy * 0.8 - t.y) / ts <= s + 0.1) return s;
+  }
+  return 3 + len(c.x - t.x, c.y - t.y) / ts;
+}
+
+/** the man to put you on when they have the ball (or are passing it): whoever can get in the way soonest */
+function defensivePick(w: World): { best: Player; cur: number; bestT: number } | null {
+  const b = w.ball;
+  const ok = (t: Player) => t !== w.throwBan && t.stunT <= 0;
+  let score: ((t: Player) => number) | null = null;
+  const c = w.oppCarrier;
+  if (c && w.opp.includes(c)) score = (t) => cutOffTime(t, c, -HALF_L);
+  else if (b.struck && w.lastTouch === 'them' && w.oppPassTarget && w.opp.includes(w.oppPassTarget)) {
+    // their pass is on its way: whoever can meet it (or be on the receiver as it arrives), goal-side
+    const r = w.oppPassTarget;
+    const sp = len(b.vx, b.vy) || 1;
+    const arrive = len(r.x - b.x, r.y - b.y) / sp;
+    score = (t) => {
+      const ts = topSpeed(t);
+      // cut it out on the way...
+      let best = Infinity;
+      for (let s = 0.1; s <= Math.min(arrive, 2.5); s += 0.1) {
+        const px = b.x + b.vx * s, py = b.y + b.vy * s;
+        if (len(px - t.x, py - t.y) / ts <= s) { best = s; break; }
+      }
+      // ...or be on him (his goal side) as it comes
+      const meet = len(r.x - t.x, r.y - 1.2 - t.y) / ts + (t.y > r.y + 0.5 ? 1 : 0);
+      return Math.min(best, Math.max(arrive, meet));
+    };
+  }
+  if (!score) return null;
+  const cur = ok(w.player) ? score(w.player) : Infinity;
+  let best = w.player, bestT = cur;
+  for (const t of w.team) {
+    if (!ok(t) || t === w.player) continue;
+    const tt = score(t);
+    if (tt < bestT) { best = t; bestT = tt; }
+  }
+  return { best, cur, bestT };
+}
+
 /** No one has it: hand control to whoever can get to the ball first (with a little stickiness). */
 function autoSwitch(w: World) {
   if (w.switchCool > 0) { w.switchCool -= DT; return; }
   if (w.charging || held(w)) return;
   const b = w.ball;
+  // they have it (or their pass is travelling): you get the man who can get in the way, not just the nearest
+  const d = defensivePick(w);
+  if (d) {
+    const p = w.player;
+    // you're in the middle of a challenge, or right on him and goal-side: stay with it
+    if (p.slideAnim > 0 || p.touchAnim > 0) return;
+    const c = w.oppCarrier;
+    if (c && len(c.x - p.x, c.y - p.y) < 2.2 && p.y < c.y + 0.4) return;
+    if (d.best !== p && d.bestT < d.cur - tuning.defSwitchMargin) {
+      w.player = d.best; w.switchCool = 0.45; w.events.push('switch');
+    }
+    return;
+  }
   // pass on its way: the receiver runs onto it by himself; you get him when it arrives
   if (w.passTarget && b.struck) return;
   // a shot still flying: stay with the shooter for the moment
@@ -1345,6 +1421,37 @@ function autoSwitch(w: World) {
     if (tt < bestT - tuning.switchMargin) { best = t; bestT = tt; }
   }
   if (best !== w.player) { w.player = best; w.switchCool = 0.3; w.events.push('switch'); }
+}
+
+/** your switch button: off the man you're on, to the next best one (never while you have the ball) */
+function manualSwitch(w: World) {
+  if (held(w) || w.charging) return;
+  const b = w.ball;
+  const mine = !b.struck && len(b.x - w.player.x, b.y - w.player.y) < 1.2 && !w.oppCarrier;
+  if (mine) return;
+  const d = defensivePick(w);
+  let best: Player | null = null;
+  if (d) {
+    // the best one if that's not you already, else the next best
+    if (d.best !== w.player) best = d.best;
+    else {
+      let bt = Infinity;
+      const c = w.oppCarrier;
+      for (const t of w.team) {
+        if (t === w.player || t === w.throwBan) continue;
+        const tt = c ? cutOffTime(t, c, -HALF_L) : timeToBall(t, b);
+        if (tt < bt) { bt = tt; best = t; }
+      }
+    }
+  } else {
+    let bt = Infinity;
+    for (const t of w.team) {
+      if (t === w.player || t === w.throwBan) continue;
+      const tt = timeToBall(t, b);
+      if (tt < bt) { bt = tt; best = t; }
+    }
+  }
+  if (best) { w.player = best; w.switchCool = 0.9; w.events.push('switch'); }
 }
 
 /** Where a ball in the air will be when it drops to height h (ignores drag/spin: good enough to run to). */
@@ -1522,6 +1629,10 @@ function stepInner(w: World, rawInput: InputState) {
   // ---------- a throw-in / free kick / penalty / corner / kick-off waiting to be taken ----------
   if (w.throwIn) { stepThrowIn(w, input); w.prevButton = input.button; return; }
   if (w.setPiece) { stepSetPiece(w, input); w.prevButton = input.button; return; }
+
+  // ---------- your switch button ----------
+  if (input.swap && !w.prevSwapBtn && !w.gkControl) manualSwitch(w);
+  w.prevSwapBtn = !!input.swap;
 
   // ---------- your keeper: yours when he has the ball, or when you switch to him ----------
   w.gkInput = null;
@@ -2463,7 +2574,16 @@ function pickP2Man(w: World) {
   let man: Player | null = null;
   if (w.oppCarrier) man = w.oppCarrier;
   else if (b.struck && w.lastTouch === 'them' && w.oppPassTarget && w.opp.includes(w.oppPassTarget)) man = w.oppPassTarget;
-  else {
+  else if (!b.struck && w.lastTouch === 'us' && len(b.x - w.player.x, b.y - w.player.y) < 1.3) {
+    // you have it: he gets the Rovers man who can get in your way soonest (not just the nearest, who may be behind you)
+    const c = w.player;
+    const cur = w.p2Man && w.opp.includes(w.p2Man) ? w.p2Man : null;
+    const curT = cur ? cutOffTime(cur, c, HALF_L) : Infinity;
+    let best = cur, bt = curT;
+    for (const d of w.opp) { const t = cutOffTime(d, c, HALF_L); if (t < bt) { bt = t; best = d; } }
+    const near = cur && len(cur.x - c.x, cur.y - c.y) < 2.2 && cur.y > c.y - 0.4;
+    man = !cur || (!near && best !== cur && bt < curT - tuning.defSwitchMargin) ? best : cur;
+  } else {
     let best: Player | null = null, bd = Infinity;
     for (const d of w.opp) { const dd = len(d.x - b.x, d.y - b.y); if (dd < bd) { bd = dd; best = d; } }
     const cur = w.p2Man && w.opp.includes(w.p2Man) ? w.p2Man : null;
@@ -3675,14 +3795,16 @@ function contactChallenge(w: World, c: Player) {
     if (len(b.x - t.x, b.y - t.y) > 0.95 && len(c.x - t.x, c.y - t.y) > 0.9) continue;
     const ta = t.profile.attrs, ca = c.profile.attrs;
     const p = clamp(0.26 + (ta.tackling - ca.ballControl) * 0.03 + (ta.strength - ca.strength) * 0.012 -
-      (has(c, 'Shield') ? 0.08 : 0) + (t === w.player ? 0.08 : -0.04), 0.1, 0.85);
-    w.challengeCool = 0.6;
+      (has(c, 'Shield') ? 0.08 : 0) + (t === w.player ? 0.08 + assist(w) : -0.04), 0.1, 0.85);
+    w.challengeCool = t === w.player ? 0.45 : 0.6;
     w.events.push('tackle');
     if (rand(w) < p) { winBack(w, t, c, t === w.player ? 0.2 : 0.35); return true; }
     // a mistimed challenge is sometimes a foul (more from behind, and more for the pressing man going in)
     const fromBehind = t.y > c.y + 0.3;
-    if (rand(w) < ((t === w.player ? 0.08 : 0.2) + (fromBehind ? 0.12 : 0)) * (t.yellow && t !== w.player ? 0.4 : 1)) { ourFoul(w, c, t); return true; }
-    t.vx *= 0.5; t.vy *= 0.5;
+    if (rand(w) < ((t === w.player ? 0.05 : 0.2) + (fromBehind ? 0.12 : 0)) * (t.yellow && t !== w.player ? 0.4 : 1)) { ourFoul(w, c, t); return true; }
+    // (you stay on your feet and close: a second go comes quickly)
+    const k = t === w.player ? 0.75 : 0.5;
+    t.vx *= k; t.vy *= k;
     return false;
   }
   return false;
@@ -3758,10 +3880,10 @@ function ourTackle(w: World, p: Player, dist: number) {
   const c = w.oppCarrier!;
   const b = w.ball;
   if (w.challengeCool > 0) return;
-  const slide = dist > 1.15;
-  w.challengeCool = 0.7;
+  const slide = dist > 1.45;
+  w.challengeCool = slide ? 0.7 : 0.5;
   const ta = p.profile.attrs, ca = c.profile.attrs;
-  const pw = clamp(0.36 + (ta.tackling - ca.ballControl) * 0.03 + (ta.strength - ca.strength) * 0.012 -
+  const pw = clamp(0.42 + assist(w) + (ta.tackling - ca.ballControl) * 0.03 + (ta.strength - ca.strength) * 0.012 -
     (has(c, 'Shield') ? 0.08 : 0) - (slide ? 0.08 : 0), 0.1, 0.85);
   if (slide) {
     p.slideAnim = 0.55;
