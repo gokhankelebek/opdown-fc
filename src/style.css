@@ -407,3 +407,48 @@ body { touch-action: none; -webkit-user-select: none; user-select: none; }
 .pm-status { margin: 2px 0 0; min-height: 1.2em; font-weight: 700; color: #ffd23f; font-size: 15px; }
 .pm-note { margin: 0; font-size: 12px; color: #8b95a1; line-height: 1.45; }
 .pm-close { align-self: flex-end; padding: 7px 16px; border-radius: 10px; border: 0; background: #2d3540; color: #fff; font: 600 13px 'Space Grotesk', system-ui; cursor: pointer; }
+
+/* ---- the title screen (after the "Menu" artboard) ---- */
+.looks .menuchip { background: rgba(20,23,28,.92); color: #fff; }
+.mainmenu { position: absolute; inset: 0; display: none; overflow: hidden; pointer-events: auto; z-index: 21; color: #fff; font-family: 'Space Grotesk', system-ui, sans-serif;
+  background: repeating-linear-gradient(180deg, #2c6a2a 0 64px, #327731 64px 128px); }
+.mainmenu.on { display: block; }
+.mm-shade { position: absolute; inset: 0; background: rgba(14,18,22,.72); }
+.mm-circle { position: absolute; right: -100px; top: -80px; width: 620px; height: 620px; box-sizing: border-box; border-radius: 50%; border: 4px solid rgba(255,255,255,.12); }
+.mm-line { position: absolute; right: 210px; top: 0; bottom: 0; width: 4px; background: rgba(255,255,255,.12); }
+.mm-title { position: absolute; left: clamp(20px, 6vw, 80px); top: clamp(20px, 7vh, 60px); display: flex; flex-direction: column; gap: 14px; }
+.mm-season { display: flex; align-items: center; gap: 14px; font-family: 'Press Start 2P', monospace; font-size: 12px; color: var(--gold); }
+.mm-title h1 { margin: 0; font-family: 'Press Start 2P', monospace; font-size: clamp(32px, 4.6vw, 60px); line-height: 1.1; color: #fff; text-shadow: 6px 6px 0 #14171c; }
+.mm-title h1 span { color: var(--gold); }
+.mm-title p { margin: 0; font-size: 17px; color: #c9d0d9; white-space: nowrap; }
+.mm-list { position: absolute; left: clamp(20px, 6vw, 80px); top: max(316px, 44vh); display: flex; flex-direction: column; gap: 6px; width: min(480px, 92vw); }
+.mm-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 40px; padding: 0 16px; border: 2px solid #2b3038; background: rgba(20,23,28,.85); color: #fff;
+  font-family: 'Press Start 2P', monospace; font-size: 14px; text-align: left; cursor: pointer; }
+.mm-item.on { background: var(--gold); border-color: var(--gold); color: #14171c; }
+.mm-val { display: flex; align-items: center; gap: 8px; font-family: 'Space Grotesk', sans-serif; font-size: 13px; font-weight: 500; }
+.mm-val em { font-style: normal; }
+.mm-arrow { font-style: normal; font-weight: 700; font-size: 18px; padding: 0 4px; opacity: .55; }
+.mm-item.on .mm-arrow { opacity: 1; }
+.mm-card { position: absolute; right: clamp(20px, 6vw, 80px); top: max(316px, 44vh); width: 380px; padding: 20px; box-sizing: border-box; background: rgba(20,23,28,.92); border: 2px solid #2b3038; }
+.mm-h { font-family: 'Press Start 2P', monospace; font-size: 11px; color: var(--gold); }
+.mm-h2 { margin-top: 18px; }
+.mm-vs { margin-top: 12px; display: flex; align-items: baseline; gap: 12px; }
+.mm-vs b { font-family: 'Press Start 2P', monospace; font-size: 22px; }
+.mm-vs span { font-size: 15px; color: #c9d0d9; }
+.mm-sys { margin-top: 12px; font-weight: 700; font-size: 16px; }
+.mm-sys small { font-weight: 500; color: #c9d0d9; margin-left: 6px; }
+.mm-desc { margin-top: 4px; font-size: 14px; color: #c9d0d9; line-height: 1.4; }
+.mm-meta { margin-top: 10px; font-size: 14px; color: #c9d0d9; }
+.mm-form { margin-top: 12px; display: flex; gap: 6px; }
+.mm-form span { width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; }
+.mm-form em { font-style: normal; font-size: 14px; color: #8b95a1; }
+.mm-w { background: #2f6fd8; } .mm-d { background: #5b6270; } .mm-l { background: #b85a12; }
+.mm-lastscore { margin-top: 12px; font-size: 14px; color: #c9d0d9; }
+.mm-keys { position: absolute; left: clamp(20px, 6vw, 80px); bottom: 24px; display: flex; flex-wrap: wrap; gap: 22px; font-size: 14px; color: #c9d0d9; }
+.mm-keys b { color: var(--gold); }
+@media (max-width: 900px) {
+  .mm-card, .mm-circle, .mm-line { display: none; }
+  .mm-title p { display: none; }
+  .mm-list { top: 200px; }
+  .mm-item { font-size: 11px; }
+}

@@ -1,0 +1,82 @@
+// The title screen, end to end in a browser: the game opens on it (no match running behind it);
+// the keys move and change the settings; Quick match starts a match with them (opponent, length,
+// weather, time of day) through the line-up; Esc in the match brings it back with Resume, the match
+// paused behind it; Resume carries on. Screenshots of the menu and of the match.
+//   node tools/menu.mjs [outdir]
+import { spawn, execSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+
+const out = process.argv[2] ?? '/tmp/menu';
+mkdirSync(out, { recursive: true });
+const require = createRequire(import.meta.url);
+let pw;
+try { pw = require('playwright'); } catch { pw = require(execSync('npm root -g').toString().trim() + '/playwright'); }
+let bad = 0;
+const check = (ok, what) => { console.log((ok ? 'OK  ' : 'BAD ') + what); if (!ok) bad++; };
+const port = 5700 + Math.floor(Math.random() * 200);
+const vite = spawn('npx', ['vite', '--port', String(port), '--strictPort'], { stdio: 'ignore', detached: true, cwd: new URL('..', import.meta.url).pathname });
+await new Promise((r) => setTimeout(r, 6000));
+try {
+  const browser = await pw.chromium.launch({ args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  page.on('pageerror', (e) => { console.log('  page error:', e.message); bad++; });
+  await page.addInitScript(() => {
+    localStorage.setItem('tfc.helpSeen', '1'); localStorage.setItem('tfc.quality', 'low');
+    localStorage.removeItem('tfc.settings');
+    localStorage.setItem('tfc.results', JSON.stringify([{ r: 'w', score: '3–1' }, { r: 'd', score: '1–1' }, { r: 'l', score: '0–2' }]));
+  });
+  await page.goto(`http://localhost:${port}/`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('.mainmenu.on', { timeout: 20000 });
+  check(true, 'the game opens on the title screen');
+  check(!(await page.isVisible('.teamsheet.on')), 'no line-up sheet or match before you choose');
+  const t0 = await page.evaluate(() => window.world.t);
+  await page.waitForTimeout(800);
+  check((await page.evaluate(() => window.world.t)) === t0, 'nothing plays behind it');
+  const rows = await page.$$eval('.mm-item span:first-child', (els) => els.map((e) => e.textContent));
+  console.log('  rows:', rows.join(' · '));
+  check(rows[0] === 'QUICK MATCH' && rows.includes('OPPONENT') && rows.includes('MATCH LENGTH') && rows.includes('WEATHER') && rows.includes('TIME OF DAY'), 'quick match and the four settings are there (no Resume yet)');
+  await page.screenshot({ path: `${out}/menu.png` });
+
+  // keys: down to OPPONENT and change it twice, down to MATCH LENGTH +1, WEATHER +1, TIME +2
+  const press = async (k, n = 1) => { for (let i = 0; i < n; i++) { await page.keyboard.press(k); await page.waitForTimeout(60); } };
+  await press('ArrowDown'); await press('ArrowRight', 2);
+  await press('ArrowDown'); await press('ArrowRight');
+  await press('ArrowDown'); await press('ArrowRight');
+  await press('ArrowDown'); await press('ArrowRight', 2);
+  const vals = await page.$$eval('.mm-item .mm-val em', (els) => els.map((e) => e.textContent));
+  console.log('  values:', vals.join(' · '));
+  await page.screenshot({ path: `${out}/menu-changed.png` });
+  const want = await page.evaluate(() => JSON.parse(JSON.stringify(window.__mm?.settings ?? null)));
+  // back up to QUICK MATCH, Enter
+  await press('ArrowUp', 4); await press('Enter');
+  await page.waitForSelector('.teamsheet.on .kickoff', { timeout: 15000 });
+  check(true, 'Quick match goes to the line-up');
+  await page.click('.teamsheet.on .kickoff');
+  await page.waitForTimeout(1500);
+  const st = await page.evaluate(() => ({ sys: window.world.oppSystem, half: window.world.halfLen, look: localStorage.getItem('tfc.look'), saved: localStorage.getItem('tfc.settings') }));
+  console.log('  match:', JSON.stringify(st));
+  const saved = JSON.parse(st.saved);
+  check(st.sys === saved.opp && st.half === saved.halfLen && st.look === `${saved.time},${saved.weather}`, 'the match has the settings you chose (and they are remembered)');
+  check(saved.opp === 'midblock' && saved.halfLen === 240 && saved.weather === 'rain' && saved.time === 'night', `the keys changed what they should (${saved.opp}, ${saved.halfLen}, ${saved.weather}, ${saved.time})`);
+
+  // play a little, then Esc: the menu with Resume, the match paused
+  await page.keyboard.press('Space'); // skip the intro
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Space'); // kick off
+  await page.waitForTimeout(2500);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.mainmenu.on', { timeout: 5000 });
+  const r2 = await page.$$eval('.mm-item span:first-child', (els) => els.map((e) => e.textContent));
+  await page.screenshot({ path: `${out}/menu-resume.png` });
+  check(r2[0] === 'RESUME', 'Esc in the match: the title screen, with Resume on top');
+  const c1 = await page.evaluate(() => window.world.clock);
+  await page.waitForTimeout(1000);
+  check((await page.evaluate(() => window.world.clock)) === c1, 'the match is paused behind it');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(1200);
+  check(!(await page.isVisible('.mainmenu.on')) && (await page.evaluate(() => window.world.clock)) > c1, 'Resume: back to the match, and it carries on');
+  await page.screenshot({ path: `${out}/match.png` });
+  await browser.close();
+} finally { try { process.kill(-vite.pid); } catch {} }
+process.exit(bad ? 1 : 0);

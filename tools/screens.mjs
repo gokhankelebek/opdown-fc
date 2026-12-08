@@ -26,6 +26,8 @@ try {
     await page.waitForTimeout(2000);
     // skip the match intro (once it has started: the first frame can be slow to come)
     // (the matchday squad comes first: kick off with the usual XI)
+    // (the title screen first: Quick match, then the line-up)
+    await page.waitForSelector('.mainmenu.on', { timeout: 30000 }).then(() => page.click('.mm-item[data-key="quick"]')).catch(() => {});
     await page.waitForSelector('.teamsheet.on .kickoff', { timeout: 30000 }).then(() => page.click('.teamsheet.on .kickoff')).catch(() => {});
     await page.waitForFunction(() => document.getElementById('hud')?.classList.contains('introing'), null, { timeout: 30000 }).catch(() => {});
     await page.keyboard.press('Escape');

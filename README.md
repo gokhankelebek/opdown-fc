@@ -76,6 +76,23 @@ Ideas taken from positional play (Guardiola, Arteta) and De Zerbi's build-up, ap
   - `npm run midfield` measures, for each side: passes per spell of possession, the share of spells with 5 or more passes, line-breaking passes per 100 completed passes, receptions between the lines per 100, the man on the ball's open, forward and beyond-midfield options, up-back-through moves, passes lost in your own half, shots and goals.
   - In CPU-vs-CPU tests, the CPU playing your team receives between the lines a little more often and plays up-back-through more often. It also loses slightly more passes in its own half, and possessions are a little shorter.
 
+## Title screen and match settings (`node tools/menu.mjs`)
+
+The game opens on a title screen (after the "Menu" artboard in *Topdown FC — Look of the Game*) instead of going
+straight into a match. Nothing plays behind it.
+
+- **Quick match:** a match with the settings below, through the line-up sheet as before.
+- **Opponent:** Rovers' four ways of playing (Positional play, Man-to-man press, Mid-block & break, Direct & set
+  pieces) or *Surprise me* (one of them at random, unknown until kick-off). `T` still switches it mid-match.
+- **Match length:** 5, 8 or 12 minutes. **Weather:** clear, rain, snow. **Time of day:** afternoon, sunset, night.
+- **Players:** 1 player, 2 on this computer, or online (opens the 👥 panel).
+- On the right: the next match (the opponent's style in a sentence, the conditions), and your last five results
+  (W / D / L, kept in the browser) with the last score.
+- Keys: `↑↓` choose, `←→` change, `Enter` select, `Esc` back. Gamepad: stick or d-pad, `A`, `B`. Mouse: click a row,
+  or its `‹ ›` arrows.
+- In a match, `Esc` (with nothing else open) or the **☰ Menu** chip brings it back with **Resume** on top; the match
+  waits behind it. The settings are remembered for next time.
+
 ## Fatigue: legs, technique and concentration (`npm run fatigue`)
 
 Two kinds of tiredness:

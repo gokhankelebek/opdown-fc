@@ -7,6 +7,8 @@ import { DT, tuning } from './sim/constants';
 import { cpuInput, newAutopilot } from './sim/autopilot';
 import { Recorder, capture, apply, type Snap } from './replay';
 import { PlayMenu, type Mode } from './playMenu';
+import { MainMenu, loadSettings, recordResult, saveSettings, type MatchSettings } from './mainMenu';
+import { SYSTEM_ORDER } from './sim/world';
 import { OnlineGuest, OnlineHost, type HostMsg } from './net/online';
 import { SyncGuest, SyncHost } from './net/sync';
 import { physicsFor } from './sim/profile';
@@ -104,6 +106,10 @@ hud.onWeatherTap = nextWeather;
 }
 
 addEventListener('keydown', (e) => {
+  // the title screen has the keys while it's up
+  if (mainMenu.open) { if (!menu.open) mainMenu.key(e); return; }
+  // Esc with nothing else up (no intro, replay, team sheet, stats or help): the title screen
+  if (e.key === 'Escape' && intro < 0 && !replay && !hud.team.open && !hud.stats.manual && !document.querySelector('.help.open') && !menu.open && mode !== 'guest') { openMainMenu(); return; }
   // online, on the other player's computer: the host runs the match (restarts, line-ups, length...)
   if (mode === 'guest' && /^[rRtTcCpPlLiI]$/.test(e.key)) return;
   if (e.key === 'n' || e.key === 'N') nextTime();
@@ -276,9 +282,9 @@ function frameInner(now: number) {
   countFrame(dt);
   input.poll();
   if (mode === 'guest') { guestFrame(dt); requestAnimationFrame(frame); return; }
-  audio.frame(world, dt, intro >= 0 || !!replay || hud.team.open || (hud.stats.manual && world.phase !== 'full'));
+  audio.frame(world, dt, intro >= 0 || !!replay || hud.team.open || mainMenu.open || (hud.stats.manual && world.phase !== 'full'));
   // the first match: the intro
-  if (firstFrame) { firstFrame = false; if (world.match) pickSide(); }
+  if (firstFrame) { firstFrame = false; if (world.match) mainMenu.show(false); }
   // the button skips the intro or a replay (once it's been let go of since)
   const btn = intro >= 0 || replay ? input.peekAny() : true;
   if ((intro >= 0 || replay) && btn && !showBtn) { skipShow(); input.read(); }
@@ -319,10 +325,10 @@ function frameInner(now: number) {
     // the second player: on this computer, or online
     const p2raw = mode === 'local' ? input.readP2() : mode === 'host' ? hostNet?.input() ?? null : null;
     // full time: the kick button starts a rematch (works on touch too)
-    if (world.phase === 'full') { if (fullAt < 0) fullAt = world.t; } else fullAt = -1;
+    if (world.phase === 'full') { if (fullAt < 0) { fullAt = world.t; if (world.match) { recordResult(world.goals, world.against); } } } else fullAt = -1;
     if (world.match && world.phase === 'full' && world.t - fullAt > 1.2 && ((human.button && !world.prevButton) || (mode === 'local' && p2raw?.button && !world.p2Prev))) { newMatch(); hud.stats.manual = false; }
     // the game waits while you look at the stats mid-match
-    if ((hud.stats.manual && world.phase !== 'full') || hud.team.open) { world.prevButton = inp.button; acc -= DT; continue; }
+    if ((hud.stats.manual && world.phase !== 'full') || hud.team.open || mainMenu.open) { world.prevButton = inp.button; acc -= DT; continue; }
     // the TV camera looks at the pitch side-on: your stick turns with it
     const yaw = scene.photoMode === 0 && !cpu ? scene.camYaw : 0;
     const moved = turnStick(inp, yaw);
@@ -390,6 +396,32 @@ const hostSync = new SyncHost(world);
 let guestSync: SyncGuest | null = null;
 const menu = new PlayMenu(hudRoot);
 hud.onPlayTap = () => menu.toggle();
+hud.onMenuTap = () => { if (mode !== 'guest') openMainMenu(); };
+
+// ---- the title screen: quick match and the match settings ----
+const mainMenu = new MainMenu(hudRoot, loadSettings({ opp: world.oppSystem, halfLen: world.halfLen, time: scene.time, weather: scene.weather }));
+mainMenu.playersText = () => (mode === 'local' ? '2 players · this computer' : mode === 'host' ? (hostNet?.connected ? 'Online · connected' : `Online · code ${hostNet?.code ?? ''}`) : '1 player vs CPU');
+mainMenu.onPlayers = () => menu.toggle(true);
+mainMenu.onResume = () => mainMenu.hide();
+mainMenu.onQuickMatch = (s: MatchSettings) => {
+  saveSettings(s);
+  setLook(s.time, s.weather);
+  setMatchLength(world, s.halfLen);
+  try { localStorage.setItem('tfc.halfLen', String(s.halfLen)); } catch { /* private mode */ }
+  const id = s.opp === 'random' ? SYSTEM_ORDER[Math.floor(Math.random() * SYSTEM_ORDER.length)] : s.opp;
+  for (let i = 0; i < SYSTEM_ORDER.length && world.oppSystem !== id; i++) cycleSystem(world);
+  mainMenu.hide();
+  if (cpu) toggleCpu();
+  newMatch();
+};
+function openMainMenu() {
+  if (intro >= 0) endIntro();
+  endReplay();
+  if (hud.team.open) hud.team.toggle(world, false);
+  hud.stats.manual = false;
+  // the match carries on from where it was if you resume (not once it's over)
+  mainMenu.show(world.match && world.phase !== 'full' && !firstFrame);
+}
 menu.onPick = (m, code) => { void setMode(m, code); };
 async function setMode(m: Mode, code?: string) {
   // leaving a match you joined: your own game again, from scratch
@@ -401,6 +433,7 @@ async function setMode(m: Mode, code?: string) {
     hud.setPlayers(m === 'local' ? '👥 2P' : '👥 1P');
     menu.setStatus(m === 'local' ? 'Two players: player 2 (light blue ring) is Rovers' : '');
     menu.toggle(false);
+    mainMenu.refresh();
     return;
   }
   input.versus = false;
@@ -431,6 +464,7 @@ async function setMode(m: Mode, code?: string) {
     hud.stats.manual = false;
     guestSync = new SyncGuest(world);
     menu.toggle(false);
+    mainMenu.hide();
     hud.setPlayers('👥 Rovers');
   } catch (e) { menu.setStatus(`${(e as Error).message ?? e}`); g.stop(); }
 }

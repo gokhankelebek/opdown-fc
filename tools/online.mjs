@@ -31,6 +31,8 @@ try {
     page.on('pageerror', (e) => console.log('  page error:', e.message, (e.stack ?? '').split('\n').slice(1, 4).join(' / ')));
     await page.addInitScript(() => { localStorage.setItem('tfc.helpSeen', '1'); localStorage.setItem('tfc.quality', 'low'); });
     await page.goto(url, { waitUntil: 'networkidle' });
+    // (the title screen first: Quick match, then the line-up)
+    await page.waitForSelector('.mainmenu.on', { timeout: 30000 }).then(() => page.click('.mm-item[data-key="quick"]')).catch(() => {});
     await page.waitForSelector('.teamsheet.on .kickoff', { timeout: 30000 }).then(() => page.click('.teamsheet.on .kickoff')).catch(() => {});
     await page.waitForTimeout(1000);
     await page.keyboard.press('Escape');
