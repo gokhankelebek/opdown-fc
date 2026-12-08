@@ -52,7 +52,8 @@
     "difficulty": "tsx tools/difficulty.ts",
     "wingers": "tsx tools/wingers.ts",
     "winback": "tsx tools/winback.ts",
-    "gkkicks": "tsx tools/gkkicks.ts"
+    "gkkicks": "tsx tools/gkkicks.ts",
+    "steer": "tsx tools/steer.ts"
   },
   "dependencies": {
     "lil-gui": "^0.20.0",

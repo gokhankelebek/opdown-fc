@@ -689,6 +689,19 @@ When the final whistle goes, a stats screen opens; **Space** / **KICK** (or its 
 
 xG uses a simple angle-and-distance model: about 0.6 from the six-yard box, 0.15–0.2 from the penalty spot, under 0.1 from the edge of the box; headers count about 60%, penalties 0.76. The stats only watch the match, so they never change how it plays. `npm run stats` plays 8 matches and checks the sheet adds up (goals, shots, passes, possession, scorers, ratings, every shot has a result).
 
+## Keyboard steering (`npm run steer`)
+
+A keyboard only gives eight directions. With **KEYBOARD: Smooth turns** on the title screen (the
+default), a quick tap of a key at right angles to the one you're holding turns you part of the way
+(about 45° in 0.2 s: a short tap is 10–20°) and you keep that angle when you let it go; tap again
+to turn further, hold it for the full diagonal. Turns of more than about 60° (a right angle,
+turning round) are instant, and letting go of every key starts afresh, so nothing lags. Both
+players' keys in a 2-player game; gamepad and touch sticks are analog anyway. **8 directions** is
+the original Sensible Soccer feel. How others do it: the old 8-way games (MicroProse Soccer,
+Sensible Soccer, Kick Off) made up for it with aftertouch; EA FC keeps 8 directions on keys and
+assists the aim of passes; racing games build the steering up over the time the key is held,
+which is what this does.
+
 ## Your keeper's kicks (`npm run gkkicks`)
 
 A kick out of his hands (or a long goal kick) is dropped onto one of your men, the way Rovers'

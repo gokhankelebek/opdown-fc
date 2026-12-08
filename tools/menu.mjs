@@ -95,6 +95,19 @@ try {
   check(vy < -2, `with it turned, up on the stick runs your man up the screen: towards your own goal (vy ${vy.toFixed(1)})`);
   check(await page.evaluate(() => localStorage.getItem('tfc.camFlip') === '1'), 'remembered');
   await page.keyboard.press('b');
+  await page.waitForTimeout(1500);
+
+  // smooth keyboard steering (on by default): hold W, tap D: your man runs a little right of straight
+  await page.waitForFunction(() => { const w = window.world; return !w.setPiece && !w.throwIn && w.phase === 'play' && w.resetT <= 0; }, null, { timeout: 30000, polling: 50 }).catch(() => {});
+  const runAngle = () => page.evaluate(() => { const p = window.world.player, c = window.scene.camYaw; const x = p.vx * Math.cos(-c) - p.vy * Math.sin(-c), y = p.vx * Math.sin(-c) + p.vy * Math.cos(-c); return Math.atan2(x, y) * 180 / Math.PI; });
+  await page.keyboard.down('w');
+  await page.waitForTimeout(500);
+  await page.keyboard.down('d'); await page.waitForTimeout(70); await page.keyboard.up('d');
+  await page.waitForTimeout(700);
+  const a1 = await runAngle();
+  await page.keyboard.up('w');
+  check(Math.abs(a1) > 5 && Math.abs(a1) < 35, `smooth turns: a tap of D while running up turns him part of the way, and he keeps it (${a1.toFixed(0)}°)`);
+  check(await page.evaluate(() => [...document.querySelectorAll('.mm-item span:first-child')].some((e) => e.textContent === 'KEYBOARD')), 'the title screen has the KEYBOARD row');
   await browser.close();
 } finally { try { process.kill(-vite.pid); } catch {} }
 process.exit(bad ? 1 : 0);

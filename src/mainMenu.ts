@@ -7,7 +7,10 @@ import { SYSTEM_ORDER, systemInfo, HALF_LENGTHS, DIFFICULTIES, type SystemId, ty
 
 export type Time = 'day' | 'sunset' | 'night';
 export type Weather = 'clear' | 'rain' | 'snow';
-export interface MatchSettings { opp: SystemId | 'random'; halfLen: number; time: Time; weather: Weather; level: Difficulty }
+export interface MatchSettings { opp: SystemId | 'random'; halfLen: number; time: Time; weather: Weather; level: Difficulty; steer?: Steer }
+export type Steer = 'smooth' | '8way';
+const STEERS: Steer[] = ['smooth', '8way'];
+const STEER_NAME: Record<Steer, string> = { smooth: 'Smooth turns', '8way': '8 directions' };
 const LEVEL_NAME: Record<Difficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 
 const TIMES: Time[] = ['day', 'sunset', 'night'];
@@ -39,6 +42,7 @@ export class MainMenu {
   onQuickMatch: (s: MatchSettings) => void = () => {};
   onResume: () => void = () => {};
   onPlayers: () => void = () => {};
+  onSteer: (s: 'smooth' | '8way') => void = () => {};
   /** what the 2-players row says (1P / 2P / online code) */
   playersText = () => '1P';
 
@@ -75,6 +79,7 @@ export class MainMenu {
       { key: 'len', label: 'MATCH LENGTH', value: () => `${(s.halfLen * 2) / 60} min`, change: (d) => { s.halfLen = cycle(HALF_LENGTHS, s.halfLen, d); } },
       { key: 'wx', label: 'WEATHER', value: () => WX_NAME[s.weather], change: (d) => { s.weather = cycle(WEATHERS, s.weather, d); } },
       { key: 'time', label: 'TIME OF DAY', value: () => TIME_NAME[s.time], change: (d) => { s.time = cycle(TIMES, s.time, d); } },
+      { key: 'steer', label: 'KEYBOARD', value: () => STEER_NAME[s.steer ?? 'smooth'], change: (d) => { s.steer = cycle(STEERS, s.steer ?? 'smooth', d); this.onSteer(s.steer); } },
       { key: 'players', label: 'PLAYERS', value: () => this.playersText(), pick: () => this.onPlayers() },
     ];
     this.sel = Math.min(this.sel, this.rows.length - 1);
@@ -190,6 +195,7 @@ export function loadSettings(def: MatchSettings): MatchSettings {
       time: TIMES.includes(s.time as Time) ? (s.time as Time) : def.time,
       weather: WEATHERS.includes(s.weather as Weather) ? (s.weather as Weather) : def.weather,
       level: DIFFICULTIES.includes(s.level as Difficulty) ? (s.level as Difficulty) : def.level,
+      steer: STEERS.includes(s.steer as Steer) ? (s.steer as Steer) : 'smooth',
     };
   } catch { return def; }
 }

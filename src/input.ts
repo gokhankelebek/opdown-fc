@@ -5,6 +5,47 @@ import type { InputState } from './sim/world';
  * (left half = floating stick, right half = kick button).
  * A press is latched so a very quick tap is never lost between simulation steps.
  */
+
+/**
+ * Keyboard steering: a keyboard only gives eight directions. With this on, a quick tap of a key
+ * at right angles to the one you're holding turns you part of the way (about 45° in 0.2 s, so a
+ * short tap is 10-20°), and you keep that angle when you let it go; hold it and you get the full
+ * diagonal. Big changes (more than about 60°) are instant, so turning round never lags. Letting
+ * go of all the keys starts afresh. (Gamepad sticks and the touch stick are analog already.)
+ */
+export class KeySteer {
+  private ang = 0;
+  private active = false;
+  private keys = 0;
+  private last = 0;
+  /** the straight line you're keeping an angle off (after a tap), or NaN */
+  private kept = NaN;
+  /** degrees a second the heading turns towards a held diagonal */
+  rate = 230;
+  apply(x: number, y: number, keysDown: number, step?: number): { x: number; y: number } {
+    const now = performance.now();
+    const dt = step ?? Math.min(0.05, this.last ? (now - this.last) / 1000 : 1 / 60);
+    this.last = now;
+    if (x === 0 && y === 0) { this.active = false; this.keys = 0; this.kept = NaN; return { x, y }; }
+    const raw = Math.atan2(y, x);
+    if (raw !== this.kept) this.kept = NaN;
+    const diff = Math.atan2(Math.sin(raw - this.ang), Math.cos(raw - this.ang));
+    const deg = Math.abs(diff) * 180 / Math.PI;
+    const fewer = keysDown < this.keys;
+    this.keys = keysDown;
+    if (!this.active || deg > 62) { this.ang = raw; this.active = true; }
+    else if (raw === this.kept) { /* still on the same keys: keep the angle */ }
+    else if (fewer && deg < 40) this.kept = raw; // you let go of the side key part-way: keep the angle you'd reached
+    else if (fewer) this.ang = raw; // you'd gone all the way to the diagonal: back to the straight line
+    else {
+      const stepR = (this.rate * Math.PI / 180) * dt;
+      this.ang += Math.abs(diff) <= stepR ? diff : Math.sign(diff) * stepR;
+    }
+    const l = Math.hypot(x, y);
+    return { x: Math.cos(this.ang) * l, y: Math.sin(this.ang) * l };
+  }
+}
+
 export class Input {
   private keys = new Set<string>();
   /** physical keys (to tell the right Shift from the left) */
@@ -25,6 +66,10 @@ export class Input {
   private latchedGk = false;
   private gkWasDown = false;
   private swapTouch = false;
+  /** smooth keyboard steering (the title screen's KEYBOARD row) */
+  smoothKeys = true;
+  private steer1 = new KeySteer();
+  private steer2 = new KeySteer();
   private latchedSwap = false;
   private swapWasDown = false;
 
@@ -121,6 +166,8 @@ export class Input {
     if (k.has('arrowright')) x += 1;
     if (k.has('arrowup')) y += 1;
     if (k.has('arrowdown')) y -= 1;
+    if (this.smoothKeys && (x || y)) ({ x, y } = this.steer2.apply(x, y, ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'].filter((c) => k.has(c)).length));
+    else if (!x && !y) this.steer2.apply(0, 0, 0);
     const pad = this.pads()[1];
     if (pad) {
       const ax = pad.axes[0] ?? 0, ay = pad.axes[1] ?? 0;
@@ -162,6 +209,10 @@ export class Input {
     if ((arrows && k.has('arrowup')) || k.has('w')) y += 1;
     if ((arrows && k.has('arrowdown')) || k.has('s')) y -= 1;
 
+    if (this.smoothKeys && (x || y)) {
+      const n = ['a', 'd', 'w', 's', ...(arrows ? ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'] : [])].filter((c) => k.has(c)).length;
+      ({ x, y } = this.steer1.apply(x, y, n));
+    } else if (!x && !y) this.steer1.apply(0, 0, 0);
     const pad = this.pad();
     if (pad) {
       const ax = pad.axes[0] ?? 0, ay = pad.axes[1] ?? 0;

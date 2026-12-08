@@ -417,6 +417,8 @@ hud.onMenuTap = () => { if (mode !== 'guest') openMainMenu(); };
 // ---- the title screen: quick match and the match settings ----
 const mainMenu = new MainMenu(hudRoot, loadSettings({ opp: world.oppSystem, halfLen: world.halfLen, time: scene.time, weather: scene.weather, level: 'normal' }));
 world.difficulty = mainMenu.settings.level;
+input.smoothKeys = mainMenu.settings.steer !== '8way';
+mainMenu.onSteer = (st) => { input.smoothKeys = st !== '8way'; saveSettings(mainMenu.settings); };
 mainMenu.playersText = () => (mode === 'local' ? '2 players · this computer' : mode === 'host' ? (hostNet?.connected ? 'Online · player 2 is in ✓' : `Online · waiting · code ${hostNet?.code ?? ''}`) : '1 player vs CPU');
 mainMenu.onPlayers = () => menu.toggle(true);
 mainMenu.onResume = () => mainMenu.hide();
