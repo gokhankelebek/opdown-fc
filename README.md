@@ -76,6 +76,34 @@ Ideas taken from positional play (Guardiola, Arteta) and De Zerbi's build-up, ap
   - `npm run midfield` measures, for each side: passes per spell of possession, the share of spells with 5 or more passes, line-breaking passes per 100 completed passes, receptions between the lines per 100, the man on the ball's open, forward and beyond-midfield options, up-back-through moves, passes lost in your own half, shots and goals.
   - In CPU-vs-CPU tests, the CPU playing your team receives between the lines a little more often and plays up-back-through more often. It also loses slightly more passes in its own half, and possessions are a little shorter.
 
+## Losing the ball: counter-press, sprint back, one man up (`npx tsx tools/transition.ts`)
+
+What the computer-run players do when their side loses it (both sides; never the man you're on, nor player 2's):
+
+- **Counter-press (5 s):** the two or three nearest the ball when it was lost (within 18 m). The nearest goes to the
+  ball, goal-side of it; the others step into the passing lanes, between the ball and the nearest men it could go to
+  (each his own lane, at least 5 m from the others). Not when it's lost in your own third (protect the box), and not
+  against a keeper with it in his hands (everyone gets back). After five seconds they drop like the rest.
+- **Sprint back:** everyone else the wrong side of the ball turns and sprints the shortest way back, in his own
+  channel: straight to his place in the shape if that's behind the ball, else to his channel a few metres goal-side
+  of the ball. A striker goes no deeper than the edge of his own third.
+- **One man up:** normally the lone striker (the higher one with two). He doesn't get behind the ball but comes to
+  about 15 m ahead of it (never past halfway), to be found on the counter. With the ball deep in your own third and
+  the team penned in, the quickest winger stays up instead, and the striker gets back too.
+- **No sprinting backwards:** running the way his back is turned a man manages about 65% of his top speed, sideways
+  85% (backward running is 60–70% of forward speed, Uthoff). To go flat out he has to turn and run, and they do: a
+  man sprinting back faces the way he's running, not the ball. (Not the man you're on.)
+- It's only from when they've really got it (on a man's feet, or their own pass on its way): a cross or a shot of
+  yours that comes off one of them doesn't send your men back.
+
+Measured (6 CPU vs CPU matches): before, Rovers' men caught upfield jogged back facing the ball (5 m/s); now 93% of
+the ones going back fast turn and run, and they sprint (6–8 m/s). A quick counter still outruns them (the ball moves
+faster than any runner), so the count of men behind the ball still falls over a long counter, but they're right
+behind it, pressing from behind.
+
+Difficulty retuned (Rovers are better in transition now): Normal is a little kinder than before (passes ×1.15,
+shots ×1.12, pace ×0.98, tackles ×0.92, keeper ×1.1, reading ×1.1), Hard ×0.85 / 0.9 / 1.02 / 1.08 / 0.9 / 0.88.
+
 ## Wingers on the ball: run with it, cross, cut inside (`npm run wingers`)
 
 The CPU on your side (C, and the tests) used to have its wingers give the ball up straight away, and cross only from
@@ -108,12 +136,12 @@ On the title screen. Only Rovers change; your side is the same at every level.
 
 | | Easy | Normal | Hard |
 |---|---|---|---|
-| Their passes stray | ×1.7 | ×1 | ×0.72 |
-| Their shots stray | ×1.5 | ×1 | ×0.78 |
-| Their pace and acceleration | ×0.93 | ×1 | ×1.04 |
-| Their chance of winning a tackle | ×0.72 | ×1 | ×1.18 |
-| Their keeper's reaction time | ×1.4 | ×1 | ×0.8 |
-| Their defenders reading a ball in behind | ×1.35 | ×1 | ×0.75 |
+| Their passes stray | ×1.7 | ×1.15 | ×0.85 |
+| Their shots stray | ×1.5 | ×1.12 | ×0.9 |
+| Their pace and acceleration | ×0.93 | ×0.98 | ×1.02 |
+| Their chance of winning a tackle | ×0.72 | ×0.92 | ×1.08 |
+| Their keeper's reaction time | ×1.4 | ×1.1 | ×0.9 |
+| Their defenders reading a ball in behind | ×1.35 | ×1.1 | ×0.88 |
 
 With the CPU playing your side, 12 matches at each level (same seeds, every Rovers system): Easy 3.5–1.5 a match
 (won 9, drew 1, lost 2), Normal 1.8–2.5 (2–4–6), Hard 0.7–3.3 (0–2–10).

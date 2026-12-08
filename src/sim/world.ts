@@ -235,6 +235,11 @@ export interface World {
   claims: number;
   /** button state */
   prevButton: boolean;
+  /** who has the ball now (for the transition rules), and when each side last lost it */
+  possession: Side | null;
+  lostAt: Record<Side, number>;
+  /** the two or three nearest the ball when it was lost: they counter-press for a few seconds */
+  cpGroup: Record<Side, Player[]>;
   /** how good Rovers are (Easy / Normal / Hard): see SKILL */
   difficulty: Difficulty;
   /** two players: the second human's stick and button (he plays for Rovers), null when the computer does */
@@ -484,7 +489,7 @@ export function createWorld(opts: { neutral?: boolean; opponents?: boolean; matc
     ball: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, inFlightT: 0, inNet: false, struck: false },
     goals: 0, shots: 0, saves: 0, catches: 0, claims: 0,
     prevButton: false, charging: false, charge: 0, chargeKind: 'shot',
-    p2: null, p2Man: null, p2Prev: false, p2Press: false, p2Charge: -1, difficulty: 'normal',
+    p2: null, p2Man: null, p2Prev: false, p2Press: false, p2Charge: -1, difficulty: 'normal', possession: null, lostAt: { us: -99, them: -99 }, cpGroup: { us: [], them: [] },
     noTouchT: 0, aftertouchT: 0, dribbleT: 0, kickDx: 0, kickDy: 1,
     resetT: 0, message: '', messageT: 0,
     events: [],
@@ -648,6 +653,130 @@ function tire(p: Player) {
   p.ph.shotSpeed *= 1 - 0.04 * k;
 }
 
+// ---------- losing the ball: counter-press, sprint back, one man up ----------
+/** how long the nearest two or three counter-press after losing it before they drop too (s) */
+const COUNTER_PRESS_T = 5;
+
+/** who has it right now: on a man's feet or in a keeper's hands (nobody while it's loose or travelling) */
+function ownerNow(w: World): Side | null {
+  const b = w.ball;
+  if (w.oppCarrier || w.keeper.holding) return 'them';
+  if (w.homeKeeper?.holding) return 'us';
+  if (w.lastTouch === 'us' && !b.struck && b.z < 0.8 && len(w.player.x - b.x, w.player.y - b.y) < 1.2) return 'us';
+  return null;
+}
+
+/** after each step: a change of possession starts the losing side's transition */
+function trackPossession(w: World) {
+  if (!w.match) return;
+  const now = ownerNow(w);
+  if (!now || now === w.possession) return;
+  const lost = w.possession;
+  w.possession = now;
+  if (!lost || w.phase !== 'play') return;
+  w.lostAt[lost] = w.t;
+  const b = w.ball;
+  // (a keeper with it in his hands isn't counter-pressed: they all get back and set up)
+  if ((now === 'them' && w.keeper.holding) || (now === 'us' && w.homeKeeper?.holding)) { w.cpGroup[lost] = []; return; }
+  // (nor one lost in your own third: there you protect the box rather than chase it)
+  if (b.y * (lost === 'us' ? 1 : -1) < -HALF_L + 35) { w.cpGroup[lost] = []; return; }
+  // the nearest two or three to the ball (within 18 m): they go after it and close the passing lanes
+  w.cpGroup[lost] = (lost === 'us' ? w.team : w.opp).filter((p) => !w.sentOff.includes(p))
+    .map((p) => ({ p, d: len(p.x - b.x, p.y - b.y) })).filter((e) => e.d < 18)
+    .sort((a, c) => a.d - c.d).slice(0, 3).map((e) => e.p);
+}
+
+/**
+ * The man left up when his side loses it: normally the lone striker (the higher one with two); with
+ * the ball deep in his own third and his side penned in, the quickest winger instead.
+ */
+function outletFor(w: World, side: Side): Player | null {
+  const men = side === 'us' ? w.team : w.opp;
+  const dir = side === 'us' ? 1 : -1;
+  const role = (p: Player) => zoneOf(w, side, p)?.role;
+  const penned = w.ball.y * dir < -HALF_L + 35;
+  if (penned) {
+    const ws = men.filter((p) => role(p) === 'W' && !w.sentOff.includes(p)).sort((a, c) => c.profile.attrs.pace - a.profile.attrs.pace);
+    if (ws[0]) return ws[0];
+  }
+  const sts = men.filter((p) => role(p) === 'ST' && !w.sentOff.includes(p)).sort((a, c) => c.y * dir - a.y * dir);
+  return sts[0] ?? null;
+}
+
+/**
+ * Out of possession, a man who isn't on the ball, marking or covering: if he's the wrong side of
+ * the ball (between it and their goal) he sprints straight back, the shortest way, towards the
+ * middle, until he's goal-side; the two or three nearest it when it was lost counter-press instead
+ * for the first few seconds; and one man stays up for the counter (not back behind the ball, but
+ * close enough to be found: about 15 m ahead of it, never past halfway). Null: carry on as before.
+ */
+function transitionTarget(w: World, side: Side, p: Player, shape: { x: number; y: number }): { x: number; y: number; sp: number; why: string } | null {
+  if (!w.match || w.phase !== 'play' || w.setPiece || w.throwIn) return null;
+  const other: Side = side === 'us' ? 'them' : 'us';
+  // (only once they've really got it: on a man's feet, or their own pass on its way; not a cross
+  //  or a shot of ours that just came off one of them)
+  const theirs = ownerNow(w) === other || (w.possession === other && w.lastTouch === other);
+  if (!theirs) return null;
+  const b = w.ball, dir = side === 'us' ? 1 : -1;
+  const depth = (y: number) => y * dir;
+  // counter-pressing: the nearest two or three, for the first few seconds. The one pressing the ball
+  // carries on (that's his job already); the others step into the passing lanes: between the ball
+  // and the nearest men it could go to, a little nearer the ball, so the quick pass out isn't on
+  if (w.t - w.lostAt[side] < COUNTER_PRESS_T && w.cpGroup[side].includes(p)) {
+    const group = w.cpGroup[side].filter((q) => !w.sentOff.includes(q))
+      .sort((q1, q2) => len(q1.x - b.x, q1.y - b.y) - len(q2.x - b.x, q2.y - b.y));
+    const carrier = side === 'us' ? w.oppCarrier : (ownerNow(w) === 'us' ? w.player : null);
+    // the nearest goes to the ball, goal-side of it (yours already has his pressing job)
+    if (p === group[0] && carrier) {
+      if (side === 'us') return null;
+      const g = goalSide(carrier.x, carrier.y, 1.4);
+      return { x: g.x, y: g.y, sp: topSpeed(p), why: 'cp-press' };
+    }
+    // the others: each takes the lane nearest him, at least 5 m from the other lanes and the ball
+    const receivers = (side === 'us' ? w.opp : w.team).filter((r) => r !== carrier && len(r.x - b.x, r.y - b.y) < 28);
+    const spots: { x: number; y: number }[] = [{ x: b.x, y: b.y }];
+    const taken = new Set<Player>();
+    for (const q of group.slice(carrier ? 1 : 0)) {
+      const opts = receivers.filter((r) => !taken.has(r))
+        .map((r) => ({ r, x: b.x + (r.x - b.x) * 0.4, y: b.y + (r.y - b.y) * 0.4 }))
+        .filter((o) => spots.every((sp) => len(sp.x - o.x, sp.y - o.y) > 5))
+        .sort((o1, o2) => len(o1.x - q.x, o1.y - q.y) - len(o2.x - q.x, o2.y - q.y));
+      const o = opts[0];
+      if (!o) { if (q === p) break; continue; }
+      taken.add(o.r); spots.push(o);
+      if (q === p) return { x: o.x, y: o.y, sp: topSpeed(p), why: 'cp-lane' };
+    }
+    // (no lane left for him: he gets back like the rest)
+  }
+  if (p === outletFor(w, side)) {
+    const zd = clamp(depth(b.y) + 15, -HALF_L + 30, 5);
+    if (depth(p.y) <= zd + 4) return null; // already back near enough: his shape
+    const lane = clamp(p.x, -HALF_W + 8, HALF_W - 8);
+    return { x: lane * 0.8, y: zd * dir, sp: topSpeed(p) * 0.9, why: 'outlet' };
+  }
+  if (depth(p.y) < depth(b.y) - 1) return null; // goal-side already
+  // the shortest way back, in his own channel (each man in his own: they don't all run to one spot):
+  // straight to his place in the shape if that's behind the ball, else to its channel a few metres
+  // goal-side of the ball. A striker doesn't go back into his own third (the edge of it at most)
+  const floor = zoneOf(w, side, p)?.role === 'ST' ? -HALF_L + 35 : -HALF_L + 6;
+  if (depth(shape.y) < depth(b.y) - 1) return { x: shape.x, y: Math.max(depth(shape.y), floor) * dir, sp: topSpeed(p), why: 'recover' };
+  const x = clamp(shape.x, -HALF_W + 4, HALF_W - 4);
+  const y = Math.max(depth(b.y) - 4, floor) * dir;
+  return { x, y: clamp(y, -HALF_L + 6, HALF_L - 6), sp: topSpeed(p), why: 'recover' };
+}
+
+/**
+ * A man can't sprint backwards: running the way his back is turned he manages about two thirds of
+ * his top speed (60-70%, Uthoff), sideways about 85%. To go flat out he has to turn and run. (Not the
+ * man you're on, nor player 2's: you steer them as you like.)
+ */
+function facingCap(p: Player, vx: number, vy: number, top: number) {
+  const sp = len(vx, vy);
+  if (sp < 1) return Infinity;
+  const c = (p.fx * vx + p.fy * vy) / sp;
+  return c < -0.3 ? top * 0.65 : c < 0.3 ? top * 0.85 : Infinity;
+}
+
 // ---------- difficulty: how good Rovers are ----------
 export type Difficulty = 'easy' | 'normal' | 'hard';
 export const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard'];
@@ -659,8 +788,8 @@ export const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard'];
  */
 export const SKILL: Record<Difficulty, { err: number; shot: number; speed: number; tackle: number; keeper: number; read: number }> = {
   easy: { err: 1.7, shot: 1.5, speed: 0.93, tackle: 0.72, keeper: 1.4, read: 1.35 },
-  normal: { err: 1, shot: 1, speed: 1, tackle: 1, keeper: 1, read: 1 },
-  hard: { err: 0.72, shot: 0.78, speed: 1.04, tackle: 1.18, keeper: 0.8, read: 0.75 },
+  normal: { err: 1.15, shot: 1.12, speed: 0.98, tackle: 0.92, keeper: 1.1, read: 1.1 },
+  hard: { err: 0.85, shot: 0.9, speed: 1.02, tackle: 1.08, keeper: 0.9, read: 0.88 },
 };
 const skill = (w: World) => SKILL[w.match ? w.difficulty ?? 'normal' : 'normal'];
 
@@ -1104,13 +1233,20 @@ function stepTeammates(w: World) {
       // getting into the box, overlapping or running in behind: sprint
       const sprint = /^(box|overlap|run-behind)/.test(t.why ?? '');
       maxSp = role && (defending(w) || (sprint && far > 1.5)) ? topSpeed(t) : role && far > 2 ? topSpeed(t) * 0.9 : far > 8 ? topSpeed(t) * 0.85 : 5;
+      // they've got it: back behind the ball (or counter-press, or stay up as the outlet)
+      if (role && !/^(press|shadow|mark|cover|chase|loose)/.test(t.why ?? '')) {
+        const tr = transitionTarget(w, 'us', t, { x: tx, y: ty });
+        if (tr) { tx = tr.x; ty = tr.y; maxSp = tr.sp; t.why = tr.why; }
+      }
     }
     const dx = tx - t.x, dy = ty - t.y;
     const d = len(dx, dy);
     // arrive smoothly instead of stopping dead
     if (t.reactT && t.reactT > 0) { t.reactT -= DT; maxSp *= 0.3; }
     if (w.passTarget !== t) maxSp *= trackBackMul(w, t, 'us', tx, ty);
-    const want = Math.min(maxSp, d * 2);
+    let want = Math.min(maxSp, d * 2);
+    // (no sprinting backwards: he turns to run)
+    if (d > 0.05) want = Math.min(want, facingCap(t, dx, dy, topSpeed(t)));
     const tvx = d > 0.05 ? (dx / d) * want : 0;
     const tvy = d > 0.05 ? (dy / d) * want : 0;
     const a = Math.min(1, 7 * DT);
@@ -1337,6 +1473,7 @@ export function step(w: World, rawInput: InputState, p2: InputState | null = nul
   } else ctl = null;
   moveWorld = w;
   try { stepInner(w, rawInput); } finally { ctl = null; moveWorld = null; }
+  trackPossession(w);
   w.p2Prev = !!p2?.button;
   refereeWatch(w);
   // a man who's been fouled is on the ground for a moment: he doesn't go anywhere (and certainly
@@ -2304,7 +2441,9 @@ function moveDefender(d: Player, tx: number, ty: number, maxSp: number) {
   }
   const dx = tx - d.x, dy = ty - d.y;
   const dist = len(dx, dy);
-  const want = Math.min(maxSp, dist * 2.2);
+  let want = Math.min(maxSp, dist * 2.2);
+  // (no sprinting backwards: he turns to run. Not player 2's man: he steers him)
+  if (!(ctl && d === ctl.man) && dist > 0.05) want = Math.min(want, facingCap(d, dx, dy, topSpeed(d)));
   const tvx = dist > 0.05 ? (dx / dist) * want : 0;
   const tvy = dist > 0.05 ? (dy / dist) * want : 0;
   const a = Math.min(1, d.ph.accel * DT);
@@ -2541,6 +2680,11 @@ function stepOpponents(w: World) {
       tx = d.tgtX; ty = d.tgtY;
       const far = len(tx - d.x, ty - d.y);
       maxSp = cut || man ? topSpeed(d) : far > 6 ? topSpeed(d) * 0.85 : 5;
+      // you've got it: back behind the ball (or counter-press, or stay up as the outlet)
+      if (!cut && !man && !(ctl && ctl.man === d)) {
+        const tr = transitionTarget(w, 'them', d, { x: tx, y: ty });
+        if (tr) { tx = tr.x; ty = tr.y; maxSp = tr.sp; d.why = tr.why; d.tgtX = tx; d.tgtY = ty; }
+      }
       // set piece: keep 9 m away
       if (w.oppGrace > 0) {
         const db = len(d.x - b.x, d.y - b.y);
@@ -2557,9 +2701,12 @@ function stepOpponents(w: World) {
     d.runPhase += sp * DT * 2.1;
     // face the ball (defenders watch it), or where they're running when sprinting away from it;
     // within 15 m of the ball he drops off side-on, still facing it (unless he's flat out recovering)
+    // (and a man sprinting back to get behind the ball, or wanting to, turns and runs: it's quicker)
     let fx = b.x - d.x, fy = b.y - d.y;
     const nearBall = len(fx, fy) < 15 && sp < topSpeed(d) * 0.9;
-    if (sp > 4 && !nearBall && (fx * d.vx + fy * d.vy) < 0) { fx = d.vx; fy = d.vy; }
+    const wantsBack = d.why === 'recover' || d.why === 'outlet' || (len(d.tgtX - d.x, d.tgtY - d.y) > 6 && ((d.tgtX - d.x) * fx + (d.tgtY - d.y) * fy) < 0);
+    if (wantsBack && len(fx, fy) > 5) { fx = d.tgtX - d.x; fy = d.tgtY - d.y; }
+    else if (sp > 4 && !nearBall && (fx * d.vx + fy * d.vy) < 0) { fx = d.vx; fy = d.vy; }
     const fl = len(fx, fy) || 1;
     const tr = Math.min(1, 9 * DT);
     d.fx += (fx / fl - d.fx) * tr; d.fy += (fy / fl - d.fy) * tr;
