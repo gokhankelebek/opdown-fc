@@ -66,8 +66,9 @@ export class Hud {
   }
   private camNoteT = 0;
   setReplay(on: boolean) { this.root.classList.toggle('replaying', on); }
-  showIntro(on: boolean, sub = '') {
+  showIntro(on: boolean, sub = '', away = '') {
     this.root.classList.toggle('introing', on);
+    if (away) this.root.querySelector('.ititle .away')!.textContent = away;
     if (sub) this.root.querySelector('.isub')!.textContent = sub;
   }
   private l3Timer = 0;
@@ -212,7 +213,7 @@ export class Hud {
       c.beginPath(); c.moveTo(X(mv.runner.x), Y(mv.runner.y)); c.lineTo(X(mv.runner.x + mv.runner.vx * 0.8), Y(mv.runner.y + mv.runner.vy * 0.8)); c.stroke();
       c.setLineDash([]);
     }
-    for (const o of w.opp) dot(o.x, o.y, 6.5, o === w.oppCarrier ? '#ffb15c' : '#f08a24', w.oppPressT > 0 && o.stunT <= 0 && Math.hypot(o.x - w.ball.x, o.y - w.ball.y) < 6 ? '#ffffff' : undefined);
+    for (const o of w.opp) dot(o.x, o.y, 6.5, o === w.oppCarrier ? '#ffffff' : '#' + w.oppKit.shirt.toString(16).padStart(6, '0'), w.oppPressT > 0 && o.stunT <= 0 && Math.hypot(o.x - w.ball.x, o.y - w.ball.y) < 6 ? '#ffffff' : undefined);
     if (w.keeper) dot(w.keeper.x, w.keeper.y, 6.5, '#c6e03a');
     if (w.homeKeeper) dot(w.homeKeeper.x, w.homeKeeper.y, 6.5, '#8a4fe0', w.gkActive ? '#ffd23f' : undefined);
     for (const t of w.team) dot(t.x, t.y, 6.5, '#3b82f6', t === w.player && !w.gkActive ? '#ffd23f' : undefined);
@@ -231,7 +232,7 @@ export class Hud {
     if (w.match) {
       const mm = clockLabel(w);
       const when = w.phase === 'full' ? 'FT' : w.phase === 'break' ? 'HT' : mm.min + (mm.added > 0 ? ` <span class="added">+${mm.added}</span>` : '');
-      this.score.innerHTML = `<span class="chip"></span>TFC <b>${w.goals}</b><span class="dash">–</span><b>${w.against}</b> ROVERS<span class="chip away"></span>` +
+      this.score.innerHTML = `<span class="chip"></span>TFC <b>${w.goals}</b><span class="dash">–</span><b>${w.against}</b> ${w.oppShort}<span class="chip away"></span>` +
         `<span class="clock">${when}</span><span class="dim">possession ${Math.round((100 * w.possUs) / Math.max(1e-6, w.possUs + w.possThem))}% · shots ${w.shots}–${w.oppShots} · passes ${w.passesDone}/${w.passes}</span>` +
         (w.ourPressT > 0.5 ? '<span class="press us">PRESS</span>' : '') + `<span class="me">${w.gkActive ? 'GK' : '#' + w.player.num}</span>`;
     } else {
@@ -243,9 +244,9 @@ export class Hud {
       let near = null as (typeof w.opp)[number] | null, nd = 6;
       for (const d of w.opp) { const dd = Math.hypot(d.x - w.player.x, d.y - w.player.y); if (dd < nd) { nd = dd; near = d; } }
       const on = near ? `<span class="on">#${near.num} ${near.profile.name.split(' ').pop()} <i>${near.profile.style}</i></span>` : '';
-      const pressing = w.match && w.oppPressT > 0.3 ? `<span class="press">ROVERS PRESS · ${w.pressWhy}</span>` : '';
+      const pressing = w.match && w.oppPressT > 0.3 ? `<span class="press">${w.oppShort} PRESS · ${w.pressWhy}</span>` : '';
       const si = systemInfo(w.oppSystem);
-      const label = w.match ? `ROVERS <span class="sys" title="T to change">${si.shape} · ${si.name}</span>` : 'ROVERS';
+      const label = w.match ? `${w.oppShort} <span class="sys" title="T to change">${si.shape} · ${si.name}</span>` : w.oppShort;
       const move = w.match && w.moveLabelT > 0 ? `<span class="move">${w.moveLabel}</span>` : '';
       const html = `<span class="chip"></span>${label}${pressing}${move}<span class="dim">tackles ${w.tacklesWon}/${w.tackles} · intercepted ${w.interceptions} · blocked ${w.blocks} · fouls ${w.fouls}</span>${on}`;
       if (html !== this.oppHtml) { this.opp.innerHTML = html; this.oppHtml = html; }

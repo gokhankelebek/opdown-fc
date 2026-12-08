@@ -40,6 +40,7 @@ try {
 
   // keys: down to OPPONENT and change it twice, down to MATCH LENGTH +1, WEATHER +1, TIME +2
   const press = async (k, n = 1) => { for (let i = 0; i < n; i++) { await page.keyboard.press(k); await page.waitForTimeout(60); } };
+  await press('ArrowDown'); // (past CUP)
   await press('ArrowDown'); await press('ArrowRight'); // difficulty: Normal → Hard
   await press('ArrowDown'); await press('ArrowRight', 2);
   await press('ArrowDown'); await press('ArrowRight');
@@ -50,7 +51,7 @@ try {
   await page.screenshot({ path: `${out}/menu-changed.png` });
   const want = await page.evaluate(() => JSON.parse(JSON.stringify(window.__mm?.settings ?? null)));
   // back up to QUICK MATCH, Enter
-  await press('ArrowUp', 5); await press('Enter');
+  await press('ArrowUp', 6); await press('Enter');
   await page.waitForSelector('.teamsheet.on .kickoff', { timeout: 15000 });
   check(true, 'Quick match goes to the line-up');
   await page.click('.teamsheet.on .kickoff');

@@ -43,6 +43,9 @@ export class MainMenu {
   onResume: () => void = () => {};
   onPlayers: () => void = () => {};
   onSteer: (s: 'smooth' | '8way') => void = () => {};
+  onCup: () => void = () => {};
+  /** what the cup row says (the round you're in, or "8 teams · knockout") */
+  cupText = () => '8 teams · knockout';
   /** what the 2-players row says (1P / 2P / online code) */
   playersText = () => '1P';
 
@@ -74,6 +77,7 @@ export class MainMenu {
     this.rows = [
       ...(this.canResume ? [{ key: 'resume', label: 'RESUME', value: () => 'back to the match', pick: () => this.onResume() }] : []),
       { key: 'quick', label: 'QUICK MATCH', value: () => 'vs Rovers', pick: () => this.onQuickMatch({ ...this.settings }) },
+      { key: 'cup', label: 'CUP', value: () => this.cupText(), pick: () => this.onCup() },
       { key: 'level', label: 'DIFFICULTY', value: () => LEVEL_NAME[s.level], change: (d) => { s.level = cycle(DIFFICULTIES, s.level, d); } },
       { key: 'opp', label: 'OPPONENT', value: () => `Rovers · ${oppName(s.opp)}`, change: (d) => { s.opp = cycle(OPPS, s.opp, d); } },
       { key: 'len', label: 'MATCH LENGTH', value: () => `${(s.halfLen * 2) / 60} min`, change: (d) => { s.halfLen = cycle(HALF_LENGTHS, s.halfLen, d); } },

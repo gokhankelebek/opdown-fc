@@ -732,7 +732,7 @@ export class GameScene {
       let e = this.squad.get(pl);
       if (!e) {
         const look = pl.profile.look;
-        const model = makePlayer({ ...(away ? KITS.away : KITS.home), number: pl.num, ...(look ? { skin: look.skin, hair: look.hair } : {}), ...lookFor(pl.profile.name) });
+        const model = makePlayer({ ...(away ? { ...KITS.away, shirt: w.oppKit.shirt, shorts: w.oppKit.shorts, socks: w.oppKit.socks, numberColor: w.oppKit.ink } : KITS.home), number: pl.num, ...(look ? { skin: look.skin, hair: look.hair } : {}), ...lookFor(pl.profile.name) });
         sizeModel(model, pl.profile.body.height, pl.profile.body.mass, BASE_HEIGHT);
         this.scene.add(model.root);
         e = { model, anim: new PlayerAnimator(model) };

@@ -3,7 +3,9 @@ import { HALF_L, HALF_W, PITCH } from './sim/constants';
 import { ratings, tally, type PlayerLine, type ShotRec, type TeamStats } from './sim/stats';
 import { clockLabel, systemInfo, type World } from './sim/world';
 
-const BLUE = '#3b82f6', ORANGE = '#f08a24';
+const BLUE = '#3b82f6';
+/** who you played (set each time the view is drawn) */
+let ORANGE = '#f08a24', THEM = 'Rovers', THEM_UP = 'ROVERS';
 
 const MOVES: [string, string][] = [
   ['counter', 'Counter-attacks'], ['blind', 'Runs in behind'], ['through', 'Through balls'], ['rotation', 'False-9 rotations'],
@@ -53,6 +55,7 @@ export class StatsView {
   }
 
   private render(w: World) {
+    THEM = w.oppName; THEM_UP = w.oppShort; ORANGE = '#' + w.oppKit.shirt.toString(16).padStart(6, '0');
     const s = w.stats;
     tally(s);
     const players = s.players.length && w.phase === 'full' ? s.players : ratings(w);
@@ -112,8 +115,8 @@ export class StatsView {
     this.body.innerHTML = `
       <div class="fthead">
         <div class="when">${when}</div>
-        <div class="scoreline"><span class="team us"><i></i>TFC</span><b>${us.goals}</b><span class="dash">–</span><b>${th.goals}</b><span class="team them">ROVERS<i></i></span></div>
-        <div class="sys">Rovers played ${si.shape} · ${si.name}${verdict ? ` &nbsp;—&nbsp; <span class="verdict">${verdict}</span>` : ''}</div>
+        <div class="scoreline"><span class="team us"><i></i>TFC</span><b>${us.goals}</b><span class="dash">–</span><b>${th.goals}</b><span class="team them">${THEM_UP}<i></i></span></div>
+        <div class="sys">${THEM} played ${si.shape} · ${si.name}${verdict ? ` &nbsp;—&nbsp; <span class="verdict">${verdict}</span>` : ''}</div>
         <div class="scorers"><div class="side us">${goalsFor('us')}</div><div class="side them">${goalsFor('them')}</div></div>
       </div>
       <div class="ftgrid">
@@ -124,7 +127,7 @@ export class StatsView {
             <div><h3>Shot map</h3><canvas class="shotmap" width="300" height="440"></canvas></div>
             <div class="legend">
               <div><i class="lg goal"></i>Goal</div><div><i class="lg saved"></i>Saved</div><div><i class="lg off"></i>Off target</div><div><i class="lg blocked">×</i>Blocked</div>
-              <div class="small">Bigger circle = better chance (higher xG). Your shots go up, Rovers' come down.</div>
+              <div class="small">Bigger circle = better chance (higher xG). Your shots go up, theirs come down.</div>
               ${this.shotLists(s.shots)}
             </div>
           </div>
@@ -132,10 +135,10 @@ export class StatsView {
         <section class="players">
           <h3>Player ratings</h3>
           ${potm ? `<div class="potmcard"><div class="t">PLAYER OF THE MATCH</div><div class="who"><span class="${potm.side}"></span>${esc(potm.name)}<b>${potm.rating.toFixed(1)}</b></div><div class="why">${potmLine}</div></div>` : ''}
-          <div class="cols"><div><div class="ch us">TFC</div>${plist('us')}</div><div><div class="ch them">ROVERS</div>${plist('them')}</div></div>
+          <div class="cols"><div><div class="ch us">TFC</div>${plist('us')}</div><div><div class="ch them">${THEM_UP}</div>${plist('them')}</div></div>
         </section>
       </div>
-      ${moves ? `<div class="moves"><h3>How Rovers attacked</h3>${moves}</div>` : ''}
+      ${moves ? `<div class="moves"><h3>How ${THEM} attacked</h3>${moves}</div>` : ''}
       <div class="ftfoot"><span>${full ? '<b>Space</b> or <b>KICK</b> for a new match' : '<b>I</b> or <b>Esc</b>: back to the game (paused)'}</span><button data-act="close">${full ? 'NEW MATCH' : 'CLOSE'}</button></div>`;
     this.drawRace(w);
     this.drawShotMap(w);
@@ -168,11 +171,11 @@ export class StatsView {
   private verdict(w: World) {
     const s = w.stats, us = s.us, th = s.them;
     const d = us.goals - th.goals, dx = us.xg - th.xg;
-    if (d > 0 && dx < -0.4) return `A smash-and-grab: Rovers made the better chances (${th.xg.toFixed(1)} xG to ${us.xg.toFixed(1)}), but you took yours.`;
-    if (d < 0 && dx > 0.4) return `Unlucky: you made the better chances (${us.xg.toFixed(1)} xG to ${th.xg.toFixed(1)}), Rovers were more clinical.`;
+    if (d > 0 && dx < -0.4) return `A smash-and-grab: ${THEM} made the better chances (${th.xg.toFixed(1)} xG to ${us.xg.toFixed(1)}), but you took yours.`;
+    if (d < 0 && dx > 0.4) return `Unlucky: you made the better chances (${us.xg.toFixed(1)} xG to ${th.xg.toFixed(1)}), ${THEM} were more clinical.`;
     if (d > 0) return `A deserved win: ${us.xg.toFixed(1)} xG to ${th.xg.toFixed(1)}.`;
-    if (d < 0) return `Rovers deserved it: ${th.xg.toFixed(1)} xG to ${us.xg.toFixed(1)}.`;
-    return Math.abs(dx) < 0.4 ? 'Honours even, and the chances were too.' : `A draw, but ${dx > 0 ? 'you' : 'Rovers'} had the better chances.`;
+    if (d < 0) return `${THEM} deserved it: ${th.xg.toFixed(1)} xG to ${us.xg.toFixed(1)}.`;
+    return Math.abs(dx) < 0.4 ? 'Honours even, and the chances were too.' : `A draw, but ${dx > 0 ? 'you' : THEM} had the better chances.`;
   }
 
   /** cumulative xG over the 90 minutes, a step for every shot, a dot for every goal */
@@ -234,7 +237,7 @@ export class StatsView {
     if (yLo - yHi < 22) yHi = yLo - 22;
     for (const [e, y] of [[hi, yHi], [lo, yLo]] as const) {
       c.fillStyle = e.col;
-      c.fillText(`${e.side === 'us' ? 'TFC' : 'Rovers'} ${e.v.toFixed(2)}`, X(endMin) - 6, Math.max(T + 16, y));
+      c.fillText(`${e.side === 'us' ? 'TFC' : THEM} ${e.v.toFixed(2)}`, X(endMin) - 6, Math.max(T + 16, y));
     }
   }
 

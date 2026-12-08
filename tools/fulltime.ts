@@ -16,10 +16,13 @@ for (let m = 0; m < Number(process.env.MATCHES ?? 8); m++) {
   const pilot = newAutopilot();
   let s = 0, half = 1, excused = false;
   while (w.phase !== 'full' && s < 60 * 900) {
-    const before = { phase: w.phase, struck: w.ball.struck && w.lastKick === 'shot' && w.ball.inFlightT < 2 && Math.hypot(w.ball.vx, w.ball.vy) > 6, y: w.ball.y, dead: !!w.restart || !!w.setPiece || !!w.throwIn || w.keeper.holding || !!w.homeKeeper?.holding };
+    // (a shot that's gone out of play isn't "in the air" any more)
+    const before = { phase: w.phase, struck: !w.restart && w.ball.struck && w.lastKick === 'shot' && w.ball.inFlightT < 2 && Math.hypot(w.ball.vx, w.ball.vy) > 6, y: w.ball.y, dead: !!w.restart || !!w.setPiece || !!w.throwIn || w.keeper.holding || !!w.homeKeeper?.holding };
     step(w, cpuInput(w, pilot)); s++;
     // (a penalty or a goal after the added time is up keeps the half going: that's allowed)
     if (w.addedMin > 0 && w.clock > half * w.halfLen + (w.addedMin * w.halfLen) / 45 && w.events.some((e) => e === 'penalty' || e === 'goal' || e === 'conceded')) excused = true;
+    // (nor does a shot still on its way when the half-minute's up: he waits for it to land)
+    if (w.addedMin > 0 && before.struck && w.clock > half * w.halfLen + ((w.addedMin + 0.5) * w.halfLen) / 45) excused = true;
     if (before.phase === 'play' && w.phase !== 'play') {
       whistles++;
       added.push(w.addedMin);
@@ -33,7 +36,7 @@ for (let m = 0; m < Number(process.env.MATCHES ?? 8); m++) {
     }
   }
 }
-console.log(`${whistles} whistles · added ${added.join(', ')} min · blown ${late.map((x) => x.toFixed(2)).join(', ')} min after the added time (${excusedN} kept going for a penalty or a goal)`);
+console.log(`${whistles} whistles · added ${added.join(', ')} min · blown ${late.map((x) => x.toFixed(2)).join(', ')} min after the added time (${excusedN} kept going for a penalty, a goal or a shot on its way)`);
 check(added.every((a) => a >= 1 && a <= 8), 'added time goes up every half (1 to 8 minutes)');
 check(late.every((x) => x >= 0 && x <= 0.55), 'he blows once the added time is up, half a minute later at most');
 check(shotAir === 0, `never with a shot in the air (${shotAir})`);

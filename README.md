@@ -689,6 +689,47 @@ When the final whistle goes, a stats screen opens; **Space** / **KICK** (or its 
 
 xG uses a simple angle-and-distance model: about 0.6 from the six-yard box, 0.15–0.2 from the penalty spot, under 0.1 from the edge of the box; headers count about 60%, penalties 0.76. The stats only watch the match, so they never change how it plays. `npm run stats` plays 8 matches and checks the sheet adds up (goals, shots, passes, possession, scorers, ratings, every shot has a result).
 
+## The cup (`npm run cup`, `npm run clubs`, `node tools/cup.mjs`)
+
+**CUP** on the title screen: eight teams (you and seven clubs) drawn at random into a knockout
+bracket. Quarter-final, semi-final, final: win three and it's yours. A draw goes to penalties
+(five each, then sudden death: each kick is the taker's finishing against the keeper).
+
+The clubs (`src/sim/clubs.ts`), each with its own name, kit, way of playing and strength (★):
+
+| Club | Plays | Strength |
+|---|---|---|
+| Castellan FC (green) | Positional play | ★★★★★ |
+| Northvale Athletic (red) | High press | ★★★★ |
+| Rovers (orange) | Positional play | ★★★ |
+| Valemont (teal) | Positional play | ★★★ |
+| Ashford United (maroon) | Mid-block & break | ★★ |
+| Port Sable (white) | Direct & set pieces | ★★ |
+| Dunmore (black and yellow) | Mid-block & break | ★ |
+
+Their squads are built from Rovers' template (the same jobs: a Stopper, a Cover man, a Destroyer,
+a target man...) with their own players, and every attribute shifted by the club's strength
+(−2 to +2, give or take one a player). With the CPU on your side: Dunmore 3.5–0.3, Castellan
+0.8–2.3. Difficulty still applies on top.
+
+Between your matches: a red card, or a second booking in the cup, is a one-match ban; a bad
+injury keeps a man out of the next match; tired legs only partly recover (a third of what he
+used, plus a little). The line-up screen swaps anyone missing for the best man available for
+that place and says so; he's marked BANNED or INJURED in the squad list. The other ties are played
+out by strength (the stronger club usually, not always, goes through). The cup is kept in the
+browser; NEW CUP starts again. One player only.
+
+## Rule fixes (December)
+
+- **Red cards happen.** A defender level with a man who's through on goal now goes for it
+  (before, he ran alongside "jockeying" and never stopped him), so the foul, and the red card for
+  denying a clear chance, happen.
+- **The whistle on time.** Once the added time is up, the referee blows as soon as the ball's out
+  of play (before, the pause after a goal kick held him), and only waits for a shot that's
+  actually heading on goal.
+- **Finishing counts.** A better finisher picks it out nearer the post, strikes a placed finish a
+  touch cleaner, and stays more accurate from range (no change for an average one).
+
 ## Keyboard steering (`npm run steer`)
 
 A keyboard only gives eight directions. With **KEYBOARD: Smooth turns** on the title screen (the
@@ -1026,6 +1067,6 @@ The simulation knows nothing about three.js. That keeps it deterministic (replay
 
 ## Next steps
 
-1. A main menu and match settings (opponent, length, weather), and difficulty levels.
-2. More teams, then a league or cup mode with injuries, suspensions and fitness carried over.
-3. Two players on one computer (gamepads), then online.
+1. A league (everyone plays everyone) beside the cup, and fitness and bans carried through a season.
+2. An interactive penalty shootout (now it's worked out from the takers and the keepers).
+3. The cup with two players (both on TFC, or one each side).

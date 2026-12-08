@@ -7,13 +7,16 @@ import { DT, tuning } from './sim/constants';
 import { cpuInput, newAutopilot } from './sim/autopilot';
 import { Recorder, capture, apply, type Snap } from './replay';
 import { PlayMenu, type Mode } from './playMenu';
+import { CupView } from './cupView';
+import { loadCup, ourOpponent, ourTie, recordOurs, ROUND_NAMES, saveCup, shootout, type MatchReport } from './cup';
+import { ROVERS } from './sim/clubs';
 import { MainMenu, loadSettings, recordResult, saveSettings, type MatchSettings } from './mainMenu';
 import { SYSTEM_ORDER } from './sim/world';
 import { OnlineGuest, OnlineHost, type HostMsg } from './net/online';
 import { SyncGuest, SyncHost } from './net/sync';
 import { physicsFor } from './sim/profile';
 import type { InputState } from './sim/world';
-import { applyLineup, clockLabel, createWorld, cycleSystem, injuryNews, HALF_LENGTHS, resetPositions, restartMatch, setMatchLength, step } from './sim/world';
+import { applyFitness, applyOpponent, unavailable, applyLineup, clockLabel, createWorld, cycleSystem, injuryNews, HALF_LENGTHS, resetPositions, restartMatch, setMatchLength, step } from './sim/world';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const hudRoot = document.getElementById('hud')!;
@@ -26,7 +29,7 @@ const scene = new GameScene(canvas);
 const audio = new GameAudio();
 const world = createWorld();
 // the stats screen's button: a new match at full time, otherwise back to the game
-hud.onStatsClose = () => { if (world.phase === 'full') newMatch(); hud.stats.manual = false; };
+hud.onStatsClose = () => { if (world.phase === 'full' && !cupView.open) afterFullTime(); hud.stats.manual = false; };
 
 // ---- live tuning panel (G) ----
 const gui = new GUI({ title: 'Feel tuning (G)' });
@@ -107,6 +110,7 @@ hud.onWeatherTap = nextWeather;
 
 addEventListener('keydown', (e) => {
   // the title screen has the keys while it's up
+  if (cupView.open) { cupView.key(e); return; }
   if (mainMenu.open) { if (!menu.open) mainMenu.key(e); return; }
   // Esc with nothing else up (no intro, replay, team sheet, stats or help): the title screen
   if (e.key === 'Escape' && intro < 0 && !replay && !hud.team.open && !hud.stats.manual && !document.querySelector('.help.open') && !menu.open && mode !== 'guest') { openMainMenu(); return; }
@@ -247,12 +251,12 @@ function newMatch() {
 }
 /** before kick-off: the matchday squad (the line-up you pick is remembered for next time) */
 function pickSide() {
-  hud.team.openLineup(world, (lu) => { applyLineup(world, lu); startIntro(); });
+  hud.team.openLineup(world, (lu) => { applyLineup(world, lu); if (cupMatch) applyFitness(world, cupView.state?.fit ?? {}); startIntro(); });
 }
 function startIntro() {
   intro = 0;
   const look = `${{ day: 'Afternoon', sunset: 'Sunset', night: 'Under the lights' }[scene.time]} · ${{ clear: 'Clear', rain: 'Rain', snow: 'Snow' }[scene.weather]} · ${world.halfLen * 2 / 60} minutes`;
-  hud.showIntro(true, look);
+  hud.showIntro(true, cupMatch && cupView.state ? `${ROUND_NAMES[cupView.state.round]} · ${look}` : look, world.oppShort);
   scene.shot = 'intro';
 }
 function endIntro() { intro = -1; hud.showIntro(false); scene.shot = 'live'; acc = 0; }
@@ -341,10 +345,10 @@ function frameInner(now: number) {
     // the second player: on this computer, or online
     const p2raw = mode === 'local' ? input.readP2() : mode === 'host' ? hostNet?.input() ?? null : null;
     // full time: the kick button starts a rematch (works on touch too)
-    if (world.phase === 'full') { if (fullAt < 0) { fullAt = world.t; if (world.match) { recordResult(world.goals, world.against); } } } else fullAt = -1;
-    if (world.match && world.phase === 'full' && world.t - fullAt > 1.2 && ((human.button && !world.prevButton) || ((mode === 'local' || mode === 'host') && p2raw?.button && !world.p2Prev))) { newMatch(); hud.stats.manual = false; }
+    if (world.phase === 'full') { if (fullAt < 0) { fullAt = world.t; if (world.match) { recordResult(world.goals, world.against); if (cupMatch) cupResult(); } } } else fullAt = -1;
+    if (world.match && world.phase === 'full' && !cupView.open && !mainMenu.open && world.t - fullAt > 1.2 && ((human.button && !world.prevButton) || ((mode === 'local' || mode === 'host') && p2raw?.button && !world.p2Prev))) { afterFullTime(); hud.stats.manual = false; }
     // the game waits while you look at the stats mid-match
-    if ((hud.stats.manual && world.phase !== 'full') || hud.team.open || mainMenu.open) { world.prevButton = inp.button; acc -= DT; continue; }
+    if ((hud.stats.manual && world.phase !== 'full') || hud.team.open || mainMenu.open || cupView.open) { world.prevButton = inp.button; acc -= DT; continue; }
     // the TV camera looks at the pitch side-on: your stick turns with it
     const yaw = scene.photoMode === 0 && !cpu ? scene.camYaw : 0;
     const moved = turnStick(inp, yaw);
@@ -369,7 +373,7 @@ function frameInner(now: number) {
         const r = world.subs[side].log[world.subs[side].log.length - 1];
         if (r && !shownSubs.has(r)) {
           shownSubs.add(r);
-          hud.lowerThird(`${side === 'us' ? 'TFC' : 'ROVERS'} · <b>CHANGE</b>`, `▲ ${r.keeper ? '' : `#${r.on.num} `}${r.on.name}   ▼ ${r.keeper ? 'keeper ' : `#${r.off.num} `}${r.off.name} · ${r.minute}`, side);
+          hud.lowerThird(`${side === 'us' ? 'TFC' : world.oppShort} · <b>CHANGE</b>`, `▲ ${r.keeper ? '' : `#${r.on.num} `}${r.on.name}   ▼ ${r.keeper ? 'keeper ' : `#${r.off.num} `}${r.off.name} · ${r.minute}`, side);
         }
       }
     }
@@ -377,7 +381,7 @@ function frameInner(now: number) {
       const us = world.goals > goalsBefore;
       pendingReplay = { goalN: stepN, startN: stepN + 150 };
       const sc = world.celebrate?.scorer;
-      hud.lowerThird(`TFC <b>${world.goals}–${world.against}</b> ROVERS`, `${sc ? `#${sc.num} ${sc.profile.name}` : 'Own goal'} · ${clockLabel(world).min}`, us ? 'us' : 'them');
+      hud.lowerThird(`TFC <b>${world.goals}–${world.against}</b> ${world.oppShort}`, `${sc ? `#${sc.num} ${sc.profile.name}` : 'Own goal'} · ${clockLabel(world).min}`, us ? 'us' : 'them');
     }
     // the replay, once the celebration has been seen live
     if (pendingReplay && stepN >= pendingReplay.startN) {
@@ -424,6 +428,9 @@ mainMenu.onPlayers = () => menu.toggle(true);
 mainMenu.onResume = () => mainMenu.hide();
 mainMenu.onQuickMatch = (s: MatchSettings) => {
   saveSettings(s);
+  // a friendly against Rovers (out of the cup, if you were in it: nothing is recorded)
+  cupMatch = false; unavailable.clear();
+  applyOpponent(world, ROVERS); awayColours();
   world.difficulty = s.level;
   setLook(s.time, s.weather);
   setMatchLength(world, s.halfLen);
@@ -434,6 +441,72 @@ mainMenu.onQuickMatch = (s: MatchSettings) => {
   if (cpu) toggleCpu();
   newMatch();
 };
+// ---- the cup ----
+const cupView = new CupView(hudRoot);
+/** this match is your cup tie (its result goes into the cup) */
+let cupMatch = false;
+mainMenu.cupText = () => {
+  if (mode !== 'solo') return 'one player only';
+  const s = loadCup();
+  if (!s) return '8 teams · knockout';
+  const o = ourOpponent(s);
+  return s.done ? (s.won ? 'Winners! · new cup' : 'Knocked out · new cup') : `${ROUND_NAMES[s.round]} vs ${o?.name ?? ''}`;
+};
+mainMenu.onCup = () => { if (mode !== 'solo') return; mainMenu.hide(); cupView.show(loadCup()); };
+cupView.onBack = () => { mainMenu.show(world.match && world.phase !== 'full' && !firstFrame); };
+cupView.onPlay = () => {
+  const st = cupView.state!;
+  const opp = ourOpponent(st);
+  if (!opp) return;
+  const s = mainMenu.settings;
+  saveSettings(s);
+  world.difficulty = s.level;
+  setLook(s.time, s.weather);
+  setMatchLength(world, s.halfLen);
+  unavailable.clear();
+  for (const [n, why] of Object.entries(st.out)) unavailable.set(n, why);
+  applyOpponent(world, opp); awayColours();
+  cupMatch = true;
+  cupView.hide(); mainMenu.hide();
+  if (cpu) toggleCpu();
+  newMatch();
+};
+/** the away colours in the scoreboard, captions and charts */
+function awayColours() {
+  const k = world.oppKit;
+  document.documentElement.style.setProperty('--away', '#' + k.shirt.toString(16).padStart(6, '0'));
+  document.documentElement.style.setProperty('--away-ink', k.ink);
+}
+/** your cup tie is over: penalties if it's level, then into the cup (bans, injuries, tired legs) */
+function cupResult() {
+  const st = cupView.state ?? loadCup();
+  if (!st || !ourTie(st)) return;
+  let pens: [number, number] | undefined;
+  if (world.goals === world.against) {
+    const takers = (list: typeof world.team) => [...list].sort((a, b) => b.profile.attrs.finishing - a.profile.attrs.finishing).slice(0, 5).map((p) => p.profile.attrs.finishing);
+    pens = shootout(takers(world.team), takers(world.opp), world.homeKeeper?.profile.gk?.reflexes ?? 12, world.keeper.profile.gk?.reflexes ?? 12);
+    hud.lowerThird(`TFC <b>${world.goals}–${world.against}</b> ${world.oppShort}`, `${pens[0] > pens[1] ? 'TFC win' : `${world.oppName} win`} ${Math.max(...pens)}–${Math.min(...pens)} on penalties`, pens[0] > pens[1] ? 'us' : 'them');
+  }
+  const ours = new Set([...world.team, ...world.subs.us.off, ...world.subs.us.injured, ...world.sentOff.filter((p) => world.sentOffSide.get(p) !== 'them')]);
+  const r: MatchReport = { gf: world.goals, ga: world.against, pens, played: {}, yellows: [], reds: [], injured: [] };
+  for (const p of ours) {
+    const n = p.profile.name;
+    r.played[n] = p.fit;
+    if (world.sentOff.includes(p)) r.reds.push(n);
+    else if (p.yellow) r.yellows.push(n);
+    if (p.downT !== undefined) r.injured.push(n);
+  }
+  recordOurs(st, r);
+  saveCup(st);
+  cupView.state = st;
+}
+/** after full time: a rematch, or (a cup tie) back to the cup */
+function afterFullTime() {
+  if (!cupMatch) { newMatch(); return; }
+  cupMatch = false; unavailable.clear();
+  cupView.show(cupView.state ?? loadCup());
+}
+
 function openMainMenu() {
   if (intro >= 0) endIntro();
   endReplay();
@@ -565,7 +638,7 @@ function guestFrame(dt: number) {
   }
   if (world.match && (world.goals > goalsBefore || world.against > againstBefore)) {
     const sc = world.celebrate?.scorer;
-    hud.lowerThird(`TFC <b>${world.goals}–${world.against}</b> ROVERS`, `${sc ? `#${sc.num} ${sc.profile.name}` : 'Own goal'} · ${clockLabel(world).min}`, world.goals > goalsBefore ? 'us' : 'them');
+    hud.lowerThird(`TFC <b>${world.goals}–${world.against}</b> ${world.oppShort}`, `${sc ? `#${sc.num} ${sc.profile.name}` : 'Own goal'} · ${clockLabel(world).min}`, world.goals > goalsBefore ? 'us' : 'them');
   }
   audio.frame(world, dt, meta?.replay ?? false);
   scene.update(world, dt, events);

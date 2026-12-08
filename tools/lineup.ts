@@ -65,7 +65,7 @@ for (const f of FORMATION_ORDER) {
 
 // 3. injuries
 {
-  let knocks = 0, bad2 = 0, replaced = 0, short = 0, matches = 0, stillShort = 0;
+  let knocks = 0, bad2 = 0, replaced = 0, short = 0, matches = 0, stillShort = 0, noChangesLeft = 0;
   for (let m = 0; m < Number(process.env.INJ ?? 12); m++) {
     const w = createWorld({ match: true }) as World; w.rng = 7300 + m * 17; w.halfLen = 120; w.autoSubsUs = true;
     matches++;
@@ -79,14 +79,16 @@ for (const f of FORMATION_ORDER) {
     }
     for (const side of ['us', 'them'] as const) {
       replaced += w.subs[side].off.filter((p) => p.downT !== undefined).length;
+      // (a side that has made all its changes plays on with ten: that's the law, not a miss)
+      if (w.subs[side].used >= 5) { noChangesLeft += w.subs[side].injured.length; continue; }
       stillShort += w.subs[side].injured.length;
     }
     short += shortT;
   }
-  console.log(`${matches} matches: ${knocks} knocks, ${bad2} injuries that ended a man's match, ${replaced} replaced; a man short ${(short / 60 / Math.max(1, bad2)).toFixed(1)} s per injury`);
+  console.log(`${matches} matches: ${knocks} knocks, ${bad2} injuries that ended a man's match, ${replaced} replaced, ${noChangesLeft} with no changes left; a man short ${(short / 60 / Math.max(1, bad2)).toFixed(1)} s per injury`);
   check(knocks / matches > 0.2 && knocks / matches < 3, 'knocks: now and then (a few a match at most)');
   check(bad2 / matches < 0.8, 'an injury that ends a man\'s match: not every match');
-  check(replaced === bad2 && stillShort === 0, 'each one is helped off and replaced');
+  check(replaced === bad2 - noChangesLeft && stillShort === 0, 'each one is helped off and replaced (unless his side has made all five changes)');
   // one made to happen: down, the restart held, helped off, replaced by the manager
   {
     const w = createWorld({ match: true }) as World; w.rng = 21; w.halfLen = 120;

@@ -1,5 +1,6 @@
 import { newStats, trackStats, type MatchStats } from './stats';
 import { BALL_R, DT, GRAVITY, HALF_L, HALF_W, NET_DEPTH, PITCH, tuning } from './constants';
+import { ROVERS, type Club, type Kit } from './clubs';
 import { HOME_KEEPER, neutralKeeper, neutralProfile, OPP_KEEPER, OPPONENTS, OPPONENTS_BENCH, OPPONENTS_XI, SQUAD_BENCH, SQUAD_XI, physicsFor, SQUAD, type Phys, type PlayerProfile, type Position, type TraitName } from './profile';
 
 export interface InputState {
@@ -244,6 +245,8 @@ export interface World {
   cpGroup: Record<Side, Player[]>;
   /** how good Rovers are (Easy / Normal / Hard): see SKILL */
   difficulty: Difficulty;
+  /** who you're playing (Rovers, or a cup opponent): name, scoreboard name, kit, bench */
+  oppClub: string; oppName: string; oppShort: string; oppKit: Kit; oppBench: PlayerProfile[];
   /** two players: the second human's stick and button (he plays for Rovers), null when the computer does */
   p2: InputState | null;
   /** the Rovers man he's on: the one with the ball, the one the pass is for, or the nearest to it */
@@ -491,7 +494,7 @@ export function createWorld(opts: { neutral?: boolean; opponents?: boolean; matc
     ball: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, inFlightT: 0, inNet: false, struck: false },
     goals: 0, shots: 0, saves: 0, catches: 0, claims: 0,
     prevButton: false, charging: false, charge: 0, chargeKind: 'shot',
-    p2: null, p2Man: null, p2Prev: false, p2Press: false, p2Charge: -1, difficulty: 'normal', possession: null, lostAt: { us: -99, them: -99 }, cpGroup: { us: [], them: [] },
+    p2: null, p2Man: null, p2Prev: false, p2Press: false, p2Charge: -1, difficulty: 'normal', oppClub: ROVERS.id, oppName: ROVERS.name, oppShort: ROVERS.short, oppKit: ROVERS.kit, oppBench: ROVERS.bench, possession: null, lostAt: { us: -99, them: -99 }, cpGroup: { us: [], them: [] },
     noTouchT: 0, aftertouchT: 0, dribbleT: 0, kickDx: 0, kickDy: 1,
     resetT: 0, message: '', messageT: 0,
     events: [],
@@ -558,9 +561,19 @@ export function defaultLineup(): Lineup {
   return { formation: '4-3-3', xi, gk: HOME_KEEPER, bench: [...SQUAD_BENCH] };
 }
 
+/** players who can't be picked for this match (the cup: suspended or injured): name → why */
+export const unavailable = new Map<string, string>();
+
+/** fitness carried into a match (the cup: tired legs from the last round), by name */
+export function applyFitness(w: World, fit: Record<string, number>) {
+  for (const p of w.team) { const f = fit[p.profile.name]; if (f !== undefined) p.fit = f; }
+}
+
 /** what's wrong with a line-up, or null if it's fine to kick off with */
-export function lineupProblem(lu: Lineup): string | null {
+export function lineupProblem(lu: Lineup, ignoreUnavailable = false): string | null {
   const all = [lu.gk, ...SLOT_ORDER.map((n) => lu.xi[n]), ...lu.bench];
+  const missing = ignoreUnavailable ? undefined : all.find((q) => q && unavailable.has(q.name));
+  if (missing) return `${missing.name} is ${unavailable.get(missing.name)}`;
   if (SLOT_ORDER.some((n) => !lu.xi[n])) return 'pick eleven';
   if (!(lu.gk.pos ?? []).includes('GK')) return 'a keeper in goal';
   if (SLOT_ORDER.some((n) => (lu.xi[n].pos ?? []).includes('GK'))) return 'no keepers outfield';
@@ -591,6 +604,18 @@ export function applyLineup(w: World, lu: Lineup) {
   w.manMarks.clear();
   resetPositions(w);
   return true;
+}
+
+/** who you're playing: their XI, keeper, bench, system, name and kit (a match mode world) */
+export function applyOpponent(w: World, club: Club) {
+  if (!w.match) return;
+  w.oppClub = club.id; w.oppName = club.name; w.oppShort = club.short; w.oppKit = club.kit; w.oppBench = club.bench;
+  w.oppSystem = club.system; w.manMarks.clear(); w.manMarksT = -1;
+  w.opp = [4, 5, 6, 9, 2, 3, 8, 7, 10, 11].map((n) => { const p = makePlayer(club.xi[n], n); p.num = n; return p; });
+  w.keeper.profile = club.keeper; w.keeper.ph = physicsFor(club.keeper);
+  w.subs.them = newSubs(club.bench);
+  w.starters.them = [...w.opp]; w.starters.gkThem = club.keeper;
+  resetPositions(w);
 }
 
 /** change your shape (any time): the men stay in their places, the places move */
@@ -962,7 +987,10 @@ function kick(w: World, kind: 'pass' | 'shot', charge: number) {
     // a struck shot is never perfect: the scuff grows with distance, with power and on the run
     const gd = len(p.x, HALF_L - p.y);
     // (a dead ball, set and struck from a standing start, is cleaner)
-    const scuff = (p.ph.finishError + (gd / 20) * (gd / 20) * tuning.shotErrorAt20 + power * 0.015 + len(p.vx, p.vy) * 0.0015) * (w.setPiece ? 0.5 : 1);
+    // (a good finisher keeps it on target from further out too: the distance part scales with his finishing,
+    //  1× for an average one)
+    const rangeSkill = Math.sqrt(p.ph.finishError / tuning.finishError);
+    const scuff = (p.ph.finishError + (gd / 20) * (gd / 20) * tuning.shotErrorAt20 * rangeSkill + power * 0.015 + len(p.vx, p.vy) * 0.0015) * (w.setPiece ? 0.5 : 1);
     const sd = turnDir(dx, dy, wobble(w.t * 3.1 + p.x) * (1 - fm) * 0.15 + Math.sin(w.t * 7919.3 + p.x * 13.1) * scuff);
     kdx = sd.x; kdy = sd.y;
     const sp = p.ph.shotSpeed * (1 - (1 - fm) * 0.35);
@@ -1018,14 +1046,15 @@ function finishAim(w: World, bx: number, by: number, dirX: number, dirY: number)
   // within reach of the goal: pull it towards the inside of the post on that side
   if (Math.abs(xAtLine) < gw + tuning.finishPullRange) {
     const side = Math.sign(xAtLine) || 1;
-    const inside = side * (gw - 0.45);
+    // (a good finisher picks it out closer to the post: harder to save)
+    const inside = side * (gw - clamp(0.45 + (tuning.finishAssist - w.player.ph.finishAssist) * 1.4, 0.3, 0.8));
     if (Math.abs(xAtLine) > 0.8) gx = xAtLine + (inside - xAtLine) * w.player.ph.finishAssist;
   }
   // human error: a small scuff, bigger from further out and on the run
   const dist = len(gx - bx, HALF_L - by);
   const sp = len(w.player.vx, w.player.vy);
   const fm = footMul(w.player, gx - bx, HALF_L - by);
-  const err = wobble(w.t * 1.7 + bx) * (w.player.ph.finishError + (dist / 20) * (dist / 20) * tuning.shotErrorAt20 * 0.6 + sp * 0.005 + (1 - fm) * 0.12);
+  const err = wobble(w.t * 1.7 + bx) * (w.player.ph.finishError + (dist / 20) * (dist / 20) * tuning.shotErrorAt20 * 0.6 * Math.sqrt(w.player.ph.finishError / tuning.finishError) + sp * 0.005 + (1 - fm) * 0.12);
   const ax = gx - bx, ay = HALF_L + 0.5 - by;
   const c = Math.cos(err), s2 = Math.sin(err);
   const l = len(ax, ay) || 1;
@@ -1055,7 +1084,9 @@ function tapIn(w: World) {
   const dir = intendedDir(w);
   const aim = finishAim(w, b.x, b.y, dir.x, dir.y);
   const d = aim.dist;
-  const speed = clamp(p.ph.tapInSpeed + d * 0.6, p.ph.tapInSpeed, 22);
+  // (a good finisher strikes it cleaner: a touch more pace on a placed finish)
+  const crisp = (p.ph.finishAssist - tuning.finishAssist) * 12;
+  const speed = clamp(p.ph.tapInSpeed + d * 0.6 + crisp, p.ph.tapInSpeed - 2, 23.5);
   b.vx = aim.dx * speed; b.vy = aim.dy * speed; b.vz = 0.4;
   b.spin = 0; b.inFlightT = 0; b.struck = true; w.kickId++; w.lastTouch = 'us';
   w.lastKick = 'shot';
@@ -2377,7 +2408,7 @@ function checkGoalAndOut(w: World) {
       w.events.push('conceded');
       w.celebrate = { side: 'them', scorer: w.lastOppShooter, t: w.t };
       if (w.lastShotMove) w.moveGoals[w.lastShotMove] = (w.moveGoals[w.lastShotMove] ?? 0) + 1;
-      say(w, inOff(w) ? 'IN OFF THE POST! ROVERS SCORE' : 'ROVERS SCORE', 2);
+      say(w, inOff(w) ? `IN OFF THE POST! ${w.oppShort} SCORE` : `${w.oppShort} SCORE`, 2);
       w.resetT = 2.2;
       b.spin *= 0.3;
       b.inNet = true;
@@ -2413,7 +2444,7 @@ function out(w: World) {
     let cy = b.y;
     if (Math.abs(b.vx) > 0.5) cy = b.y - b.vy * ((Math.abs(b.x) - HALF_W) / Math.abs(b.vx));
     w.restart = { kind: 'throw', team: other, x: sx * HALF_W, y: clamp(cy, -HALF_L + 1, HALF_L - 1) };
-    say(w, other === 'us' ? 'THROW-IN' : 'THROW-IN ROVERS', 1);
+    say(w, other === 'us' ? 'THROW-IN' : `THROW-IN ${w.oppShort}`, 1);
   }
 }
 
@@ -2744,7 +2775,9 @@ function stepOpponents(w: World) {
       // the first defender: close him down, then contain (goal side, at jockey distance, showing him
       // away from danger) and only go in when there's a moment
       const dc = len(d.x - carrier.x, d.y - carrier.y);
-      const beaten = d.y < carrier.y - 0.5; // he's got past: get back goal side
+      // he's got past (or is level, racing him with the ball out in front): get back goal side,
+      // or stick a leg in. Running alongside "jockeying" a man who's through never stops him.
+      const beaten = d.y < carrier.y - 0.5 || (d.y < b.y - 0.2 && dc < 2.5 && len(carrier.vx, carrier.vy) > 4);
       const coverNear = !!cover && len(cover.x - carrier.x, cover.y - carrier.y) < 10;
       if (beaten) {
         const lead = Math.min(0.5, dc / 12);
@@ -2839,7 +2872,7 @@ function stepOpponents(w: World) {
       // nobody on it: he collects it
       gainBall(w, d);
       w.events.push('steal');
-      say(w, 'ROVERS BALL', 1);
+      say(w, `${w.oppShort} BALL`, 1);
     }
   }
 }
@@ -3346,7 +3379,7 @@ function flagOffside(w: World, o: OffsideState, who: Player) {
   w.offsides[o.side]++;
   w.events.push('offside');
   const by = w.offsideCall.by;
-  say(w, `${o.side === 'us' ? 'OFFSIDE' : 'OFFSIDE ROVERS'} · #${who.num} ${by < 0.3 ? 'by a toe' : 'by ' + by.toFixed(1) + ' m'}`, 2);
+  say(w, `${o.side === 'us' ? 'OFFSIDE' : `OFFSIDE ${w.oppShort}`} · #${who.num} ${by < 0.3 ? 'by a toe' : 'by ' + by.toFixed(1) + ' m'}`, 2);
   b.vx = b.vy = b.vz = 0; b.z = 0; b.spin = 0; b.struck = false; b.inNet = false;
   w.oppCarrier = null; w.passTarget = null; w.oppPassTarget = null; w.charging = false; w.aftertouchT = 0;
   // the free kick is where he became involved (his own half if he'd come back: never past halfway)
@@ -3400,7 +3433,7 @@ function advantage(w: World, team: Side, c: Player, fouler: Player | null) {
     if (ahead > -1 && ahead < 10 && Math.abs(o.x - c.x) < 6) return false;
   }
   w.events.push('advantage');
-  say(w, team === 'us' ? 'ADVANTAGE!' : 'ADVANTAGE ROVERS', 1.4);
+  say(w, team === 'us' ? 'ADVANTAGE!' : `ADVANTAGE ${w.oppShort}`, 1.4);
   return true;
 }
 
@@ -3982,11 +4015,11 @@ function ourFoul(w: World, c: Player, fouler: Player | null = null, slide = fals
   b.vx = b.vy = b.vz = 0; b.z = 0; b.spin = 0; b.struck = false;
   w.oppCarrier = null;
   if (c.y < -HALF_L + 16.5 && Math.abs(c.x) < 20.16) {
-    say(w, 'PENALTY TO ROVERS', 2);
+    say(w, `PENALTY TO ${w.oppShort}`, 2);
     w.events.push('penalty');
     w.restart = { kind: 'penalty', team: 'them', x: 0, y: -HALF_L + 11 };
   } else {
-    say(w, 'FOUL: FREE KICK ROVERS', 1.4);
+    say(w, `FOUL: FREE KICK ${w.oppShort}`, 1.4);
     w.events.push('foul');
     w.restart = { kind: 'free', team: 'them', x: clamp(c.x, -HALF_W + 0.5, HALF_W - 0.5), y: clamp(c.y, -HALF_L + 0.5, HALF_L - 0.5), fouled: c };
   }
@@ -4747,6 +4780,15 @@ export function clockLabel(w: World): { min: string; added: number } {
  *    while a shot is on its way.
  * Returns false while play is stopped (half time, full time).
  */
+/** is the ball on its way to one of the goals (between the posts, give or take a couple of metres)? */
+function headedOnGoal(b: Ball) {
+  if (Math.abs(b.vy) < 1) return false;
+  const gy = Math.sign(b.vy) * HALF_L;
+  const t = (gy - b.y) / b.vy;
+  if (t < 0) return false;
+  return Math.abs(b.x + b.vx * t) < PITCH.goalWidth / 2 + 2;
+}
+
 function matchClock(w: World) {
   if (w.phase === 'full') return false;
   if (w.phase === 'break') {
@@ -4767,8 +4809,10 @@ function matchClock(w: World) {
   // never with a penalty to take or still being taken, never with a shot in the air, never mid-celebration
   if (w.penLive || w.restart?.kind === 'penalty' || w.setPiece?.kind === 'penalty') return true;
   // (a shot still on its way: struck, quick, and not long since it was hit)
-  if (w.ball.struck && w.lastKick === 'shot' && w.ball.inFlightT < 2 && len(w.ball.vx, w.ball.vy) > 6) return true;
-  if (w.resetT > 0) return true;
+  // (once it's gone out, it's not a shot on its way any more)
+  if (!w.restart && w.ball.struck && w.lastKick === 'shot' && w.ball.inFlightT < 2 && len(w.ball.vx, w.ball.vy) > 6 && headedOnGoal(w.ball)) return true;
+  // (the pause after a goal: let them celebrate; the pause after the ball's gone out is a dead ball: blow)
+  if (w.resetT > 0 && (!w.restart || w.restart.kind === 'kickoff')) return true;
   // the moment: the ball's dead (a restart to come), or back in midfield with no attack on;
   // otherwise he lets the attack finish, up to about half a minute more
   const b = w.ball;
@@ -5716,7 +5760,7 @@ export function restartMatch(w: World) {
   if (w.homeKeeper && w.starters.gkUs) { w.homeKeeper.profile = w.starters.gkUs; w.homeKeeper.ph = physicsFor(w.starters.gkUs); }
   w.keeper.profile = w.starters.gkThem; w.keeper.ph = physicsFor(w.starters.gkThem);
   if (!w.team.includes(w.player)) w.player = w.team[0];
-  w.subs = { us: newSubs(w.match ? w.lineup?.bench ?? SQUAD_BENCH : []), them: newSubs(w.match ? OPPONENTS_BENCH : []) };
+  w.subs = { us: newSubs(w.match ? w.lineup?.bench ?? SQUAD_BENCH : []), them: newSubs(w.match ? w.oppBench : []) };
   if (w.lineup) w.usFormation = w.lineup.formation;
   // (the places as picked: undo any swaps)
   for (const p of w.team) { const k = Object.entries(w.lineup?.xi ?? {}).find(([, q]) => q === p.profile); if (k) p.slot = Number(k[0]); }
@@ -6908,7 +6952,7 @@ export function cycleSystem(w: World) {
   const i = SYSTEM_ORDER.indexOf(w.oppSystem);
   w.oppSystem = SYSTEM_ORDER[(i + 1) % SYSTEM_ORDER.length];
   w.manMarks.clear(); w.manMarksT = -1;
-  say(w, `ROVERS: ${SYSTEMS[w.oppSystem].shape.toUpperCase()}`, 1.6);
+  say(w, `${w.oppShort}: ${SYSTEMS[w.oppSystem].shape.toUpperCase()}`, 1.6);
 }
 
 /**
@@ -7268,7 +7312,7 @@ function makeSub(w: World, side: Side, off: Player | 'gk', on: PlayerProfile) {
     st.log.push({ minute, off: { num: 1, name: k.profile.name }, on: { num: on.shirt ?? 1, name: on.name }, keeper: true });
     k.profile = on; k.ph = physicsFor(on);
     w.events.push('sub');
-    say(w, `${side === 'us' ? 'TFC' : 'ROVERS'} CHANGE · ${surname(on.name)} ON · KEEPER OFF`, 2.2);
+    say(w, `${side === 'us' ? 'TFC' : w.oppShort} CHANGE · ${surname(on.name)} ON · KEEPER OFF`, 2.2);
     return;
   }
   const list = side === 'us' ? w.team : w.opp;
@@ -7320,7 +7364,7 @@ function makeSub(w: World, side: Side, off: Player | 'gk', on: PlayerProfile) {
   w.runBehind = null; w.thirdMan = null; w.oppMove = null;
   w.manMarks.clear();
   w.events.push('sub');
-  say(w, `${side === 'us' ? 'TFC' : 'ROVERS'} CHANGE · #${p.num} ${surname(on.name)} ON · #${off.num} ${surname(off.profile.name)} OFF`, 2.2);
+  say(w, `${side === 'us' ? 'TFC' : w.oppShort} CHANGE · #${p.num} ${surname(on.name)} ON · #${off.num} ${surname(off.profile.name)} OFF`, 2.2);
 }
 
 /** the role a position in the shape is played as */

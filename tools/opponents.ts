@@ -168,11 +168,11 @@ check(blk[4] > blk[6], 'the Stopper (Blocker) blocks more shots than the Destroy
 
 // ---------- 5. shape ----------
 out.push('');
-out.push('5. Full team vs the three of them: you keep the ball in midfield (y −5…+10) for 12 s, 20 runs');
+out.push('5. Full team vs the three of them: you keep the ball in midfield (y −5…+10) for 12 s, 40 runs');
 const depth: Record<number, number[]> = { 4: [], 5: [], 6: [] };
 const toBall: Record<number, number[]> = { 4: [], 5: [], 6: [] };
 let lostShape = 0, wonBack = 0, clears = 0;
-for (let i = 0; i < 20; i++) {
+for (let i = 0; i < 40; i++) {
   const w = createWorld({ opponents: true });
   w.rng = i * 101 + 1;
   w.player.x = 0; w.player.y = -5; w.ball.x = 0; w.ball.y = -4.4;

@@ -9,7 +9,7 @@ import { ATTR_GROUPS, overall, squadPool, TRAIT_INFO, type PlayerProfile, type P
 import { ratings, type PlayerLine } from './sim/stats';
 import {
   BENCH_SIZE, canSubNow, cancelSub, clockLabel, defaultLineup, fitsRole, FORMATION_ORDER, FORMATIONS, formationSpots, lineupProblem, MAX_SUBS, MAX_WINDOWS,
-  playerRole, requestSub, setFormation, subProblem, swapPlaces, type FormationId, type Lineup, type Player, type Side, type World,
+  playerRole, requestSub, setFormation, subProblem, swapPlaces, unavailable, type FormationId, type Lineup, type Player, type Side, type World,
 } from './sim/world';
 
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -33,9 +33,36 @@ export function savedLineup(): Lineup {
     const xi: Record<number, PlayerProfile> = {};
     for (const [k, n] of Object.entries(raw.xi)) { const q = by(n); if (q) xi[Number(k)] = q; }
     const cand: Lineup = { formation: FORMATION_ORDER.includes(raw.f) ? raw.f : '4-3-3', xi, gk: by(raw.gk) ?? lu.gk, bench: raw.bench.map(by).filter((q): q is PlayerProfile => !!q) };
-    return lineupProblem(cand) ? lu : cand;
+    return lineupProblem(cand, true) ? lu : cand;
   } catch { return lu; }
 }
+/**
+ * The cup: anyone suspended or injured is swapped out for the best available man for that place
+ * (bench men first, then the rest of the squad). Returns what was changed.
+ */
+function fixUnavailable(lu: Lineup): string[] {
+  const changed: string[] = [];
+  const used = () => new Set<PlayerProfile>([lu.gk, ...Object.values(lu.xi), ...lu.bench]);
+  const free = (q: PlayerProfile) => !unavailable.has(q.name);
+  const candidates = () => { const u = used(); return [...lu.bench.filter(free), ...squadPool().filter((q) => !u.has(q) && free(q))]; };
+  if (!free(lu.gk)) {
+    const k = candidates().find((q) => isGK(q));
+    if (k) { changed.push(`${surname(k.name)} in goal for ${surname(lu.gk.name)}`); lu.bench = lu.bench.filter((q) => q !== k); lu.gk = k; }
+  }
+  for (const [slot, q] of Object.entries(lu.xi)) {
+    if (free(q)) continue;
+    const role = FORMATIONS[lu.formation].slots[Number(slot)].role;
+    const c = candidates().filter((x) => !isGK(x)).sort((a, b) => fitsRole(b, role) - fitsRole(a, role) || overall(b, asPos(role)) - overall(a, asPos(role)))[0];
+    if (!c) continue;
+    lu.bench = lu.bench.filter((x) => x !== c);
+    lu.xi[Number(slot)] = c;
+    changed.push(`${surname(c.name)} for ${surname(q.name)}`);
+  }
+  lu.bench = lu.bench.filter(free);
+  while (lu.bench.length < BENCH_SIZE) { const c = candidates().find((x) => !lu.bench.includes(x)); if (!c) break; lu.bench.push(c); }
+  return changed;
+}
+
 function saveLineup(lu: Lineup) {
   try {
     const xi: Record<string, string> = {};
@@ -96,6 +123,8 @@ export class TeamSheet {
     this.mode = 'lineup';
     this.draft = savedLineup();
     this.lpick = null; this.sel = null; this.note = '';
+    const changed = fixUnavailable(this.draft);
+    if (changed.length) this.note = `Missing this match: ${[...unavailable.keys()].map(surname).join(', ')} · changes: ${changed.join(', ')}`;
     this.onKick = onKick;
     this.el.classList.add('on');
     this.render();
@@ -258,7 +287,7 @@ export class TeamSheet {
     const pitch = this.pitch(lu.formation, (slot, role) => chip(`x${slot}`, lu.xi[slot], role), chip('g', lu.gk, 'GK'));
     const row = (k: string, q: PlayerProfile) => {
       const pos = (q.pos ?? ['CM'])[0];
-      return `<button class="row${this.lpick === k ? ' offpick' : ''}" data-act="lk" data-k="${k}"><span class="pos">${(q.pos ?? []).slice(0, 2).join('/') || '–'}</span><span class="num">${q.shirt ?? ''}</span><span class="nm">${esc(q.name)}</span><span class="ovr">${overall(q, pos)}</span><span class="sty">${esc(q.style)}</span></button>`;
+      return `<button class="row${this.lpick === k ? ' offpick' : ''}" data-act="lk" data-k="${k}"><span class="pos">${(q.pos ?? []).slice(0, 2).join('/') || '–'}</span><span class="num">${q.shirt ?? ''}</span><span class="nm">${esc(q.name)}</span><span class="ovr">${overall(q, pos)}</span><span class="sty">${unavailable.has(q.name) ? `<span class="tag out">${unavailable.get(q.name)!.startsWith('injured') ? 'INJURED' : 'BANNED'}</span>` : esc(q.style)}</span></button>`;
     };
     const why = lineupProblem(lu);
     const xiAvg = Math.round(Object.entries(lu.xi).reduce((a, [k, q]) => a + overall(q, asPos(FORMATIONS[lu.formation].slots[Number(k)].role)), overall(lu.gk, 'GK')) / 11);
@@ -266,7 +295,7 @@ export class TeamSheet {
     this.body.innerHTML = `
       <div class="tshead">
         <div class="ttl">MATCHDAY SQUAD</div>
-        <div class="when">TFC v ROVERS</div>
+        <div class="when">TFC v ${esc(w.oppShort)}</div>
         ${this.formBar(lu.formation, true)}
         <div class="count">XI rating <b>${xiAvg}</b>${outOfPos ? ` · <span class="warn">${outOfPos} out of position</span>` : ''}</div>
       </div>
@@ -368,7 +397,7 @@ export class TeamSheet {
     }).join('');
     const log = st.log.map((r) => `<div class="logl"><span>${esc(r.minute)}</span>▲ #${r.on.num} ${esc(r.on.name)} <i>▼ #${r.off.num} ${esc(r.off.name)}</i></div>`).join('');
 
-    const hint = !mine ? 'Rovers\' manager makes his own changes: tired legs from the hour, an injury straight away, and chasing or protecting the result.'
+    const hint = !mine ? 'Their manager makes his own changes: tired legs from the hour, an injury straight away, and chasing or protecting the result.'
       : !live ? 'Full time.'
       : st.injured.length && !st.pending.length ? `${surname(st.injured[0].profile.name)} is injured: pick him, then someone from the bench to replace him (you're a man short until then)`
       : this.offPick ? 'Now pick who comes on from the bench'
@@ -379,9 +408,9 @@ export class TeamSheet {
       <div class="tshead">
         <div class="tabs">
           <button class="tab${side === 'us' ? ' on' : ''}" data-act="tab" data-side="us"><i class="us"></i>TFC</button>
-          <button class="tab${side === 'them' ? ' on' : ''}" data-act="tab" data-side="them"><i class="them"></i>ROVERS</button>
+          <button class="tab${side === 'them' ? ' on' : ''}" data-act="tab" data-side="them"><i class="them"></i>${esc(w.oppShort)}</button>
         </div>
-        <div class="when">${when} · TFC ${w.goals}–${w.against} ROVERS</div>
+        <div class="when">${when} · TFC ${w.goals}–${w.against} ${esc(w.oppShort)}</div>
         ${mine ? this.formBar(w.usFormation, live) : ''}
         <div class="count">Changes <b>${st.used}/${MAX_SUBS}</b> · stoppages <b>${st.windows}/${MAX_WINDOWS}</b></div>
         <button class="x" data-act="close" aria-label="Close">✕</button>
