@@ -91,7 +91,7 @@ for (const id of SYSTEM_ORDER) {
 }
 const pct = (v: number) => `${(100 * v).toFixed(0)}%`.padStart(4);
 console.log(`Rovers' systems, ${N} matches each vs the same bot (per match where it says so)\n`);
-console.log('system                              possession  passes/spell  long passes  back line*  high turnovers  long goal kicks  presses  set-piece shots  score (Rovers–you)  their shots');
+console.log('system                              possession  passes/spell  long passes  back line*  high turnovers  long goal kicks  presses  set-piece shots  score vs test bot  their shots');
 for (const id of SYSTEM_ORDER) {
   const r = rows[id], i = systemInfo(id);
   console.log(`${(i.name + ' (' + i.shape + ')').padEnd(36)}${pct(r.poss).padStart(10)}${r.pps.toFixed(1).padStart(14)}${pct(r.longShare).padStart(13)}${(r.line.toFixed(0) + ' m').padStart(12)}${r.highTO.toFixed(1).padStart(16)}${pct(r.gkLong).padStart(17)}${r.presses.toFixed(0).padStart(9)}${r.setShots.toFixed(1).padStart(17)}${(r.goalsFor + '–' + r.goalsAgainst).padStart(20)}${String(r.shots).padStart(13)}`);

@@ -68,8 +68,9 @@ check(fitEnd / fitN > 0.55 && fitEnd / fitN < 0.92, 'players tire over a match (
   const p = w.team.find((t) => t.profile === on);
   check(!why && madeAt > 0 && wasDead, `your change is made at the next stoppage (${why ?? (madeAt > 0 ? 'made' : 'never made')})`);
   // (you're on him, unless the restart it was made at is ours: then you're on whoever takes it)
-  const onTaker = w.player !== off && Math.hypot(w.player.x - w.ball.x, w.player.y - w.ball.y) < 2.5;
-  check(!!p && p.slot === off.slot && (w.player === p || onTaker) && playerRole(w, 'us', p) === playerRole(w, 'us', off), 'he takes the place of the man he replaced, and you now control him (or the man taking the restart)');
+  // (the restart may already have been taken by the time we look: then you're on whoever has it,
+  //  but never left on the man who went off)
+  check(!!p && p.slot === off.slot && w.player !== off && w.team.includes(w.player) && playerRole(w, 'us', p) === playerRole(w, 'us', off), "he takes the place of the man he replaced, and you're not left on the man who went off");
   check(!!p && Math.abs(p.x) <= HALF_W + 1, 'he comes on to the pitch');
   check(requestSub(w, 'us', p!, on) !== null, 'the same man can\'t come on twice');
   // a sixth change is refused

@@ -235,6 +235,8 @@ export interface World {
   claims: number;
   /** button state */
   prevButton: boolean;
+  /** how good Rovers are (Easy / Normal / Hard): see SKILL */
+  difficulty: Difficulty;
   /** two players: the second human's stick and button (he plays for Rovers), null when the computer does */
   p2: InputState | null;
   /** the Rovers man he's on: the one with the ball, the one the pass is for, or the nearest to it */
@@ -482,7 +484,7 @@ export function createWorld(opts: { neutral?: boolean; opponents?: boolean; matc
     ball: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, inFlightT: 0, inNet: false, struck: false },
     goals: 0, shots: 0, saves: 0, catches: 0, claims: 0,
     prevButton: false, charging: false, charge: 0, chargeKind: 'shot',
-    p2: null, p2Man: null, p2Prev: false, p2Press: false, p2Charge: -1,
+    p2: null, p2Man: null, p2Prev: false, p2Press: false, p2Charge: -1, difficulty: 'normal',
     noTouchT: 0, aftertouchT: 0, dribbleT: 0, kickDx: 0, kickDy: 1,
     resetT: 0, message: '', messageT: 0,
     events: [],
@@ -646,6 +648,22 @@ function tire(p: Player) {
   p.ph.shotSpeed *= 1 - 0.04 * k;
 }
 
+// ---------- difficulty: how good Rovers are ----------
+export type Difficulty = 'easy' | 'normal' | 'hard';
+export const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard'];
+/**
+ * What each level does to Rovers (and only to Rovers: your side is the same at every level).
+ * err / shot: how far their passes and shots stray (×); speed: their pace and acceleration (×);
+ * tackle: their chance of winning a tackle (×); keeper: how long their keeper takes to react (×);
+ * read: how long their defenders take to read a ball played in behind them (×).
+ */
+export const SKILL: Record<Difficulty, { err: number; shot: number; speed: number; tackle: number; keeper: number; read: number }> = {
+  easy: { err: 1.7, shot: 1.5, speed: 0.93, tackle: 0.72, keeper: 1.4, read: 1.35 },
+  normal: { err: 1, shot: 1, speed: 1, tackle: 1, keeper: 1, read: 1 },
+  hard: { err: 0.72, shot: 0.78, speed: 1.04, tackle: 1.18, keeper: 0.8, read: 0.75 },
+};
+const skill = (w: World) => SKILL[w.match ? w.difficulty ?? 'normal' : 'normal'];
+
 /** how tired he is for his technique and concentration: 0 fresh (above 90% fit) to 1 spent (40%) */
 export function tiredness(p: Player) {
   return clamp((0.9 - p.fit) / 0.5, 0, 1);
@@ -765,7 +783,7 @@ function kick(w: World, kind: 'pass' | 'shot', charge: number) {
       w.passTarget = target;
       w.passAimX = aim.x; w.passAimY = aim.y;
       w.throughBall = aim.through;
-      if (aim.through) { w.throughBalls++; w.lastThrough = { side: 'us', p: target, t: w.t }; caughtFacing(w.opp, target, 1); }
+      if (aim.through) { w.throughBalls++; w.lastThrough = { side: 'us', p: target, t: w.t }; caughtFacing(w.opp, target, 1, skill(w).read); }
       w.giveGo.us = { p, t: w.t }; // pass and move
       // you take the receiver straight away: leave the stick and he goes to meet it, move it and you steer him
       w.player = target;
@@ -915,7 +933,7 @@ function tapIn(w: World) {
   w.aftertouchT = tuning.aftertouchWindow * 0.5;
   w.noTouchT = tuning.noTouchAfterKick;
   p.kickAnim = 0.22;
-  k.react = k.ph.reaction;
+  k.react = k.ph.reaction * skill(w).keeper;
   k.hasRead = false;
   w.events.push('shot');
 }
@@ -1339,7 +1357,8 @@ function stepInner(w: World, rawInput: InputState) {
   // (a tired man is a little slower, a little slower to get going, and gets his breath back less)
   fitDrain = w.match ? 0.0031 / (w.halfLen / 45) : 0;
   for (const t of w.team) { t.ph = physicsFor(t.profile); tire(t); }
-  for (const d of w.opp) { d.ph = physicsFor(d.profile); tire(d); }
+  const sk = skill(w);
+  for (const d of w.opp) { d.ph = physicsFor(d.profile); tire(d); if (sk.speed !== 1) { d.ph.runSpeed *= sk.speed; d.ph.accel *= sk.speed; } }
   w.keeper.ph = physicsFor(w.keeper.profile);
   if (w.homeKeeper) w.homeKeeper.ph = physicsFor(w.homeKeeper.profile);
   if (w.kickerCool > 0) w.kickerCool -= DT;
@@ -2262,14 +2281,14 @@ export function throughSpot(w: World, passer: Player, runner: Player, channelX: 
  * defend), so they need a moment to read it and turn before they can chase. A good positional
  * defender reads it sooner; one already turned and running back loses nothing.
  */
-function caughtFacing(defs: Player[], runner: Player, dir: number) {
+function caughtFacing(defs: Player[], runner: Player, dir: number, slow = 1) {
   for (const d of defs) {
     if (len(d.x - runner.x, d.y - runner.y) > 14) continue;
     // already facing his own goal and going back: no turn to make
     const goingBack = d.vy * dir > 2 && d.fy * dir > 0.3;
     if (goingBack) continue;
     const facingBall = -d.fy * dir; // 1: square on to the play
-    d.reactT = clamp(0.22 + 0.2 * Math.max(0, facingBall) - (d.profile.attrs.positioning - 10) * 0.012, 0.12, 0.42);
+    d.reactT = clamp(0.22 + 0.2 * Math.max(0, facingBall) - (d.profile.attrs.positioning - 10) * 0.012, 0.12, 0.42) * slow;
   }
 }
 
@@ -2811,7 +2830,7 @@ function tryTackle(w: World, d: Player, c: Player) {
     (facingAway ? (has(c, 'Shield') ? 0.16 : 0.08) : 0) -
     (len(c.vx, c.vy) > 6 ? 0.05 : 0) -
     (has(c, 'Technical') ? 0.05 : 0);
-  p = clamp(p, 0.08, 0.85);
+  p = clamp(p * skill(w).tackle, 0.06, 0.88);
   w.tackles++;
   d.tackleCool = 0.9;
   d.jockeyT = 0;
@@ -3365,7 +3384,7 @@ function oppPass(w: World, c: Player, t: Player, forceLoft = false, point?: { x:
   let pr = Infinity;
   for (const m of w.team) pr = Math.min(pr, len(m.x - c.x, m.y - c.y));
   const rushed = pr < 2.5 ? 1 + (2.5 - pr) * 0.8 : 1;
-  const err = at11(c.profile.attrs.passing, 0.1, 0.045, 0.02) * far * rushed * (1 + 0.35 * tiredness(c)) * (rand(w) * 2 - 1);
+  const err = at11(c.profile.attrs.passing, 0.1, 0.045, 0.02) * far * rushed * (1 + 0.35 * tiredness(c)) * skill(w).err * (rand(w) * 2 - 1);
   const r = turnDir(dx, dy, err);
   w.oppPassAll++;
   if (lofted && d > 25) w.oppLong++;
@@ -3403,7 +3422,7 @@ function oppShoot(w: World, c: Player, header: boolean, tag?: string) {
   const a = c.profile.attrs;
   // headers are much harder to place than shots (real conversion is around one in ten)
   // headers and first-time finishes are much harder to place than a shot after a touch
-  const err = (at11(header ? a.heading : a.finishing, 0.22, 0.12, 0.06) * (header ? 2.2 : tag === 'cutback' ? 1.6 : tag === 'volley' ? 1.2 : 1) + (d / 20) * (d / 20) * tuning.shotErrorAt20) * (1 + 0.3 * tiredness(c)) * (rand(w) * 2 - 1);
+  const err = (at11(header ? a.heading : a.finishing, 0.22, 0.12, 0.06) * (header ? 2.2 : tag === 'cutback' ? 1.6 : tag === 'volley' ? 1.2 : 1) + (d / 20) * (d / 20) * tuning.shotErrorAt20) * (1 + 0.3 * tiredness(c)) * skill(w).shot * (rand(w) * 2 - 1);
   const r = turnDir(dx, dy, err);
   const sp = header ? c.ph.headerSpeed * (0.55 + rand(w) * 0.2) : c.ph.shotSpeed * (0.88 + rand(w) * 0.12);
   b.vx = r.x * sp; b.vy = r.y * sp;
@@ -3805,8 +3824,12 @@ function supportSpots(w: World, side: Side, ball: { x: number; y: number }, carr
     if (best && bs > 0) { spots.set(gg.p, { ...best, why: 'give-go' }); taken.push(best); }
   }
   // 2) two more at open angles: the nearest teammates (not the keeper, not the deepest centre-backs)
+  // (not the wingers and strikers while the ball is short of the final third: they stay high and
+  //  wide, pinning their back line; the short options come from the midfield and the full-backs)
+  const early = (ball.y * dir) < HALF_L - 35;
   const nearest = mates
     .filter((m) => m !== carrier && !spots.has(m) && len(m.x - ball.x, m.y - ball.y) < 28)
+    .filter((m) => !early || !['W', 'ST'].includes(zoneOf(w, side, m)?.role ?? ''))
     .sort((a, c) => len(a.x - ball.x, a.y - ball.y) - len(c.x - ball.x, c.y - ball.y))
     .slice(0, 3);
   nearest.forEach((m, i) => {
@@ -5751,11 +5774,14 @@ function attackJobs(
   return {
     late() {
       if (!ours || by < -8) return;
-      // 3) width: hold each touchline (not the ball's side if he's out there himself)
+      // 3) width: hold each touchline (not the ball's side if he's out there himself), and high:
+      //    on the shoulder of their full-back, just short of their back line (onside), pinning him
+      //    back, not 6 m in front of the ball where he'd get it with everyone in front of him
+      const wline = offsideLine(w, 'us');
       for (const side of [-sx, sx]) {
         if (side === sx && Math.abs(bx) > HALF_W - 12) continue;
         if (claimed((x, y) => x * side > HALF_W - 9 && y > by - 15)) continue;
-        const y = clamp(by + 6, -5, HALF_L - 14);
+        const y = clamp(Math.max(by + 12, wline - 7), -5, Math.min(HALF_L - 12, wline - 1.5));
         // (a winger: the full-backs stay home, apart from the one overlap, so three are always back)
         const m = take(free, side * (HALF_W - 2.5), y, (mm) => role(mm) === 'W' && mm.x * side > -5);
         if (m) set(m, { x: side * (HALF_W - 2.5), y }, 'hold-width');
@@ -6422,6 +6448,9 @@ function formationSpot(w: World, p: Player, side: Side, phase: 'attack' | 'defen
     if (slot.role === 'CB') y = Math.min(y, by - 6, 18);
     if (slot.role === 'FB' || slot.role === 'DM') y = Math.min(y, by + 3);
     if (slot.role === 'ST' || slot.role === 'W') y = Math.max(y, by - 4);
+    // a winger once the ball is out of the back: high, on the shoulder of their full-back, a few metres
+    // short of their back line (onside), so he pins him and gets it facing their goal
+    if (slot.role === 'W' && by > -25) { const ln = offsideLine(w, side); y = Math.min(Math.max(y, ln - 7), ln - 1.5); }
   } else {
     // the back line: one unit (see lineInfo)
     const ls = slot.d[1] <= -25 ? lineInfo(w, side).spots.get(p) : undefined;

@@ -191,6 +191,15 @@ export function cpuInput(w: World, m: Autopilot): InputState {
       const t = bestPass(w, p, 2, true);
       if (t) { m.lastPass = m.frame; m.lastPasser = p; note(m, 'line break'); return press(m, unit(t.x - p.x, t.y - p.y), 1); }
     }
+    // the ball out to the winger: from midfield, a winger high and wide on their full-back's shoulder
+    // and free, with the lane open, that's the pass (often a diagonal, switching the play): he gets it
+    // facing their goal with his man to beat, rather than with everyone in front of him
+    if (since0 > 12 && p.y > -25 && p.y < HALF_L - 30) {
+      const wg = w.team.filter((t) => t !== p && playerRole(w, 'us', t) === 'W' && t.y > p.y + 10 && Math.abs(t.x) > 12
+        && len(t.x - p.x, t.y - p.y) < 42 && freeOf(w, t) > 3 && !offsideNow(w, 'us', t) && !laneBlocked(w, p.x, p.y, t.x, t.y))
+        .sort((a, c) => freeOf(w, c) - freeOf(w, a))[0];
+      if (wg && wob(m, 11) < 0.6) { m.lastPass = m.frame; m.lastPasser = p; note(m, 'to the winger'); return press(m, unit(wg.x - p.x, wg.y - p.y), 1); }
+    }
     // at the byline: pull it back (the cut-back) to someone arriving around the penalty spot
     if (p.y > HALF_L - 9 && Math.abs(p.x) > 5 && Math.abs(p.x) < HALF_W - 1) {
       // (the striker first if he's free: a real No. 9 lives on cut-backs and crosses)

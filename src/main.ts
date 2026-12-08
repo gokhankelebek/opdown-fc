@@ -415,12 +415,14 @@ hud.onPlayTap = () => menu.toggle();
 hud.onMenuTap = () => { if (mode !== 'guest') openMainMenu(); };
 
 // ---- the title screen: quick match and the match settings ----
-const mainMenu = new MainMenu(hudRoot, loadSettings({ opp: world.oppSystem, halfLen: world.halfLen, time: scene.time, weather: scene.weather }));
+const mainMenu = new MainMenu(hudRoot, loadSettings({ opp: world.oppSystem, halfLen: world.halfLen, time: scene.time, weather: scene.weather, level: 'normal' }));
+world.difficulty = mainMenu.settings.level;
 mainMenu.playersText = () => (mode === 'local' ? '2 players · this computer' : mode === 'host' ? (hostNet?.connected ? 'Online · player 2 is in ✓' : `Online · waiting · code ${hostNet?.code ?? ''}`) : '1 player vs CPU');
 mainMenu.onPlayers = () => menu.toggle(true);
 mainMenu.onResume = () => mainMenu.hide();
 mainMenu.onQuickMatch = (s: MatchSettings) => {
   saveSettings(s);
+  world.difficulty = s.level;
   setLook(s.time, s.weather);
   setMatchLength(world, s.halfLen);
   try { localStorage.setItem('tfc.halfLen', String(s.halfLen)); } catch { /* private mode */ }

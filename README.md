@@ -76,6 +76,41 @@ Ideas taken from positional play (Guardiola, Arteta) and De Zerbi's build-up, ap
   - `npm run midfield` measures, for each side: passes per spell of possession, the share of spells with 5 or more passes, line-breaking passes per 100 completed passes, receptions between the lines per 100, the man on the ball's open, forward and beyond-midfield options, up-back-through moves, passes lost in your own half, shots and goals.
   - In CPU-vs-CPU tests, the CPU playing your team receives between the lines a little more often and plays up-back-through more often. It also loses slightly more passes in its own half, and possessions are a little shorter.
 
+## Difficulty: Easy / Normal / Hard (`npm run difficulty`)
+
+On the title screen. Only Rovers change; your side is the same at every level.
+
+| | Easy | Normal | Hard |
+|---|---|---|---|
+| Their passes stray | ×1.7 | ×1 | ×0.72 |
+| Their shots stray | ×1.5 | ×1 | ×0.78 |
+| Their pace and acceleration | ×0.93 | ×1 | ×1.04 |
+| Their chance of winning a tackle | ×0.72 | ×1 | ×1.18 |
+| Their keeper's reaction time | ×1.4 | ×1 | ×0.8 |
+| Their defenders reading a ball in behind | ×1.35 | ×1 | ×0.75 |
+
+With the CPU playing your side, 12 matches at each level (same seeds, every Rovers system): Easy 3.5–1.5 a match
+(won 9, drew 1, lost 2), Normal 1.8–2.5 (2–4–6), Hard 0.7–3.3 (0–2–10).
+
+## Your wingers stay high (and get it high)
+
+Your wingers used to wait only 6 m in front of the ball and come back as the short option, so they got most of
+their passes around halfway with everyone in front of them (26% of their touches in the attacking third; Rovers'
+wingers 60%, real ones 63%). Now:
+
+- In possession, once the ball is out of the back, a winger holds the touchline high: on the shoulder of their
+  full-back, a few metres short of their back line (onside), pinning him.
+- While the ball is short of the final third, wingers and strikers aren't picked as the short support options (the
+  midfield and the full-backs give those), so they stay up.
+- The CPU on your side (C, and the tests) now plays the ball out to a winger who's high, wide and free with the lane
+  open, often a diagonal.
+
+Result (8 CPU vs CPU matches): your wingers' touches in the attacking third 26% → 33–42%; your strikers' touches in the
+box 11% → 22–24%; with the CPU on your side against Rovers on Normal, 1.8–2.5 a match (it was about 1.0–2.9).
+
+The tactics test (`npm run systems`) plays Rovers against a very simple scripted bot (it runs and shoots, and hardly
+ever scores): its score column (20–0 and so on) says nothing about the real CPU, so it's now labelled "vs test bot".
+
 ## Camera from the other end (`B`, the ⇅ chip)
 
 `B` (or the ⇅ chip next to the camera chip) turns every camera round 180°: top, TV, low TV, end-on, tactical and
@@ -89,6 +124,7 @@ The game opens on a title screen (after the "Menu" artboard in *Topdown FC — L
 straight into a match. Nothing plays behind it.
 
 - **Quick match:** a match with the settings below, through the line-up sheet as before.
+- **Difficulty:** Easy, Normal or Hard (see below).
 - **Opponent:** Rovers' four ways of playing (Positional play, Man-to-man press, Mid-block & break, Direct & set
   pieces) or *Surprise me* (one of them at random, unknown until kick-off). `T` still switches it mid-match.
 - **Match length:** 5, 8 or 12 minutes. **Weather:** clear, rain, snow. **Time of day:** afternoon, sunset, night.

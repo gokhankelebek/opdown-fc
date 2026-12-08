@@ -48,7 +48,8 @@
     "twoplayer": "tsx tools/twoplayer.ts",
     "netsync": "tsx tools/netsync.ts",
     "attack": "tsx tools/attack.ts",
-    "fatigue": "tsx tools/fatigue.ts"
+    "fatigue": "tsx tools/fatigue.ts",
+    "difficulty": "tsx tools/difficulty.ts"
   },
   "dependencies": {
     "lil-gui": "^0.20.0",

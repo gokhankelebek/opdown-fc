@@ -35,11 +35,12 @@ try {
   check((await page.evaluate(() => window.world.t)) === t0, 'nothing plays behind it');
   const rows = await page.$$eval('.mm-item span:first-child', (els) => els.map((e) => e.textContent));
   console.log('  rows:', rows.join(' · '));
-  check(rows[0] === 'QUICK MATCH' && rows.includes('OPPONENT') && rows.includes('MATCH LENGTH') && rows.includes('WEATHER') && rows.includes('TIME OF DAY'), 'quick match and the four settings are there (no Resume yet)');
+  check(rows[0] === 'QUICK MATCH' && rows.includes('DIFFICULTY') && rows.includes('OPPONENT') && rows.includes('MATCH LENGTH') && rows.includes('WEATHER') && rows.includes('TIME OF DAY'), 'quick match and the four settings are there (no Resume yet)');
   await page.screenshot({ path: `${out}/menu.png` });
 
   // keys: down to OPPONENT and change it twice, down to MATCH LENGTH +1, WEATHER +1, TIME +2
   const press = async (k, n = 1) => { for (let i = 0; i < n; i++) { await page.keyboard.press(k); await page.waitForTimeout(60); } };
+  await press('ArrowDown'); await press('ArrowRight'); // difficulty: Normal → Hard
   await press('ArrowDown'); await press('ArrowRight', 2);
   await press('ArrowDown'); await press('ArrowRight');
   await press('ArrowDown'); await press('ArrowRight');
@@ -49,15 +50,16 @@ try {
   await page.screenshot({ path: `${out}/menu-changed.png` });
   const want = await page.evaluate(() => JSON.parse(JSON.stringify(window.__mm?.settings ?? null)));
   // back up to QUICK MATCH, Enter
-  await press('ArrowUp', 4); await press('Enter');
+  await press('ArrowUp', 5); await press('Enter');
   await page.waitForSelector('.teamsheet.on .kickoff', { timeout: 15000 });
   check(true, 'Quick match goes to the line-up');
   await page.click('.teamsheet.on .kickoff');
   await page.waitForTimeout(1500);
-  const st = await page.evaluate(() => ({ sys: window.world.oppSystem, half: window.world.halfLen, look: localStorage.getItem('tfc.look'), saved: localStorage.getItem('tfc.settings') }));
+  const st = await page.evaluate(() => ({ level: window.world.difficulty, sys: window.world.oppSystem, half: window.world.halfLen, look: localStorage.getItem('tfc.look'), saved: localStorage.getItem('tfc.settings') }));
   console.log('  match:', JSON.stringify(st));
   const saved = JSON.parse(st.saved);
   check(st.sys === saved.opp && st.half === saved.halfLen && st.look === `${saved.time},${saved.weather}`, 'the match has the settings you chose (and they are remembered)');
+  check(st.level === 'hard' && saved.level === 'hard', `the difficulty you chose is the match's (${st.level})`);
   check(saved.opp === 'midblock' && saved.halfLen === 240 && saved.weather === 'rain' && saved.time === 'night', `the keys changed what they should (${saved.opp}, ${saved.halfLen}, ${saved.weather}, ${saved.time})`);
 
   // play a little, then Esc: the menu with Resume, the match paused

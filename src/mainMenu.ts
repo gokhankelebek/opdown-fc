@@ -3,11 +3,12 @@
 // (Rovers' four ways of playing, or a surprise), how long, the weather and the time of day; who's
 // playing (1P / 2P / online). On the right: the next match, and your last five results.
 // Mouse, keyboard (↑↓ choose, ←→ change, Enter play, Esc back) or a gamepad (stick/d-pad, A, B).
-import { SYSTEM_ORDER, systemInfo, HALF_LENGTHS, type SystemId } from './sim/world';
+import { SYSTEM_ORDER, systemInfo, HALF_LENGTHS, DIFFICULTIES, type SystemId, type Difficulty } from './sim/world';
 
 export type Time = 'day' | 'sunset' | 'night';
 export type Weather = 'clear' | 'rain' | 'snow';
-export interface MatchSettings { opp: SystemId | 'random'; halfLen: number; time: Time; weather: Weather }
+export interface MatchSettings { opp: SystemId | 'random'; halfLen: number; time: Time; weather: Weather; level: Difficulty }
+const LEVEL_NAME: Record<Difficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 
 const TIMES: Time[] = ['day', 'sunset', 'night'];
 const WEATHERS: Weather[] = ['clear', 'rain', 'snow'];
@@ -69,6 +70,7 @@ export class MainMenu {
     this.rows = [
       ...(this.canResume ? [{ key: 'resume', label: 'RESUME', value: () => 'back to the match', pick: () => this.onResume() }] : []),
       { key: 'quick', label: 'QUICK MATCH', value: () => 'vs Rovers', pick: () => this.onQuickMatch({ ...this.settings }) },
+      { key: 'level', label: 'DIFFICULTY', value: () => LEVEL_NAME[s.level], change: (d) => { s.level = cycle(DIFFICULTIES, s.level, d); } },
       { key: 'opp', label: 'OPPONENT', value: () => `Rovers · ${oppName(s.opp)}`, change: (d) => { s.opp = cycle(OPPS, s.opp, d); } },
       { key: 'len', label: 'MATCH LENGTH', value: () => `${(s.halfLen * 2) / 60} min`, change: (d) => { s.halfLen = cycle(HALF_LENGTHS, s.halfLen, d); } },
       { key: 'wx', label: 'WEATHER', value: () => WX_NAME[s.weather], change: (d) => { s.weather = cycle(WEATHERS, s.weather, d); } },
@@ -109,7 +111,7 @@ export class MainMenu {
       <div class="mm-vs"><b>TFC</b><span>vs</span><b>ROVERS</b></div>
       <div class="mm-sys">${info ? `${info.name} <small>${info.shape}</small>` : 'A way of playing you won\'t know until kick-off'}</div>
       ${s.opp !== 'random' ? `<div class="mm-desc">${BLURB[s.opp]}</div>` : ''}
-      <div class="mm-meta">${TIME_NAME[s.time]} · ${WX_NAME[s.weather]} · ${(s.halfLen * 2) / 60} minutes</div>
+      <div class="mm-meta">${LEVEL_NAME[s.level]} · ${TIME_NAME[s.time]} · ${WX_NAME[s.weather]} · ${(s.halfLen * 2) / 60} minutes</div>
       <div class="mm-h mm-h2">LAST RESULTS</div>
       <div class="mm-form">${results.length ? results.map((r) => `<span class="mm-${r.r}" title="${r.score}">${r.r.toUpperCase()}</span>`).join('') : '<em>No matches yet</em>'}</div>
       ${results.length ? `<div class="mm-lastscore">Last time: TFC ${results[results.length - 1].score} Rovers</div>` : ''}`;
@@ -187,6 +189,7 @@ export function loadSettings(def: MatchSettings): MatchSettings {
       halfLen: HALF_LENGTHS.includes(s.halfLen ?? 0) ? s.halfLen! : def.halfLen,
       time: TIMES.includes(s.time as Time) ? (s.time as Time) : def.time,
       weather: WEATHERS.includes(s.weather as Weather) ? (s.weather as Weather) : def.weather,
+      level: DIFFICULTIES.includes(s.level as Difficulty) ? (s.level as Difficulty) : def.level,
     };
   } catch { return def; }
 }
