@@ -689,6 +689,13 @@ When the final whistle goes, a stats screen opens; **Space** / **KICK** (or its 
 
 xG uses a simple angle-and-distance model: about 0.6 from the six-yard box, 0.15–0.2 from the penalty spot, under 0.1 from the edge of the box; headers count about 60%, penalties 0.76. The stats only watch the match, so they never change how it plays. `npm run stats` plays 8 matches and checks the sheet adds up (goals, shots, passes, possession, scorers, ratings, every shot has a result).
 
+## Picking your opponent
+
+For a single match (**QUICK MATCH**), **OPPONENT** on the title screen picks the club: any of
+the seven cup clubs (with their strength in stars) or **Surprise me**. **TACTICS** is how they
+play: **Their usual** (each club's own system), one of the four systems, or a surprise. The card
+on the right shows who and how; their kit and colours are used in the match.
+
 ## The cup (`npm run cup`, `npm run clubs`, `node tools/cup.mjs`)
 
 **CUP** on the title screen: eight teams (you and seven clubs) drawn at random into a knockout

@@ -9,7 +9,7 @@ import { Recorder, capture, apply, type Snap } from './replay';
 import { PlayMenu, type Mode } from './playMenu';
 import { CupView } from './cupView';
 import { loadCup, ourOpponent, ourTie, recordOurs, ROUND_NAMES, saveCup, shootout, type MatchReport } from './cup';
-import { ROVERS } from './sim/clubs';
+import { CLUBS, clubById, ROVERS } from './sim/clubs';
 import { MainMenu, loadSettings, recordResult, saveSettings, type MatchSettings } from './mainMenu';
 import { SYSTEM_ORDER } from './sim/world';
 import { OnlineGuest, OnlineHost, type HostMsg } from './net/online';
@@ -295,7 +295,10 @@ function frame(now: number) {
     hostNet.send({ p: hostSync.diff(), ev: lastEvents, m: { shot: scene.shot, introT: intro, replay: !!replay, look: [scene.time, scene.weather], wait, rtt: 0 } });
   }
 }
+let awayShown = -1;
 function frameInner(now: number) {
+  // (the away colours follow whoever they're playing: on the other computer online too)
+  if (world.oppKit.shirt !== awayShown) { awayShown = world.oppKit.shirt; awayColours(); }
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   countFrame(dt);
@@ -419,7 +422,7 @@ hud.onPlayTap = () => menu.toggle();
 hud.onMenuTap = () => { if (mode !== 'guest') openMainMenu(); };
 
 // ---- the title screen: quick match and the match settings ----
-const mainMenu = new MainMenu(hudRoot, loadSettings({ opp: world.oppSystem, halfLen: world.halfLen, time: scene.time, weather: scene.weather, level: 'normal' }));
+const mainMenu = new MainMenu(hudRoot, loadSettings({ club: 'rovers', opp: 'own', halfLen: world.halfLen, time: scene.time, weather: scene.weather, level: 'normal' }));
 world.difficulty = mainMenu.settings.level;
 input.smoothKeys = mainMenu.settings.steer !== '8way';
 mainMenu.onSteer = (st) => { input.smoothKeys = st !== '8way'; saveSettings(mainMenu.settings); };
@@ -428,14 +431,16 @@ mainMenu.onPlayers = () => menu.toggle(true);
 mainMenu.onResume = () => mainMenu.hide();
 mainMenu.onQuickMatch = (s: MatchSettings) => {
   saveSettings(s);
-  // a friendly against Rovers (out of the cup, if you were in it: nothing is recorded)
+  // a friendly against the club you picked (out of the cup, if you were in it: nothing is recorded)
   cupMatch = false; unavailable.clear();
-  applyOpponent(world, ROVERS); awayColours();
+  const club = !s.club || s.club === 'rovers' ? ROVERS : s.club === 'random' ? CLUBS[Math.floor(Math.random() * CLUBS.length)] : clubById(s.club);
+  applyOpponent(world, club); awayColours();
   world.difficulty = s.level;
   setLook(s.time, s.weather);
   setMatchLength(world, s.halfLen);
   try { localStorage.setItem('tfc.halfLen', String(s.halfLen)); } catch { /* private mode */ }
-  const id = s.opp === 'random' ? SYSTEM_ORDER[Math.floor(Math.random() * SYSTEM_ORDER.length)] : s.opp;
+  // their own way of playing, or the one you picked
+  const id = s.opp === 'own' ? club.system : s.opp === 'random' ? SYSTEM_ORDER[Math.floor(Math.random() * SYSTEM_ORDER.length)] : s.opp;
   for (let i = 0; i < SYSTEM_ORDER.length && world.oppSystem !== id; i++) cycleSystem(world);
   mainMenu.hide();
   if (cpu) toggleCpu();

@@ -3,11 +3,12 @@
 // (Rovers' four ways of playing, or a surprise), how long, the weather and the time of day; who's
 // playing (1P / 2P / online). On the right: the next match, and your last five results.
 // Mouse, keyboard (↑↓ choose, ←→ change, Enter play, Esc back) or a gamepad (stick/d-pad, A, B).
+import { CLUBS, clubById } from './sim/clubs';
 import { SYSTEM_ORDER, systemInfo, HALF_LENGTHS, DIFFICULTIES, type SystemId, type Difficulty } from './sim/world';
 
 export type Time = 'day' | 'sunset' | 'night';
 export type Weather = 'clear' | 'rain' | 'snow';
-export interface MatchSettings { opp: SystemId | 'random'; halfLen: number; time: Time; weather: Weather; level: Difficulty; steer?: Steer }
+export interface MatchSettings { /** a club's id, or 'random' */ club?: string; /** their way of playing: their own, one you pick, or a surprise */ opp: SystemId | 'random' | 'own'; halfLen: number; time: Time; weather: Weather; level: Difficulty; steer?: Steer }
 export type Steer = 'smooth' | '8way';
 const STEERS: Steer[] = ['smooth', '8way'];
 const STEER_NAME: Record<Steer, string> = { smooth: 'Smooth turns', '8way': '8 directions' };
@@ -17,14 +18,17 @@ const TIMES: Time[] = ['day', 'sunset', 'night'];
 const WEATHERS: Weather[] = ['clear', 'rain', 'snow'];
 const TIME_NAME: Record<Time, string> = { day: 'Afternoon', sunset: 'Sunset', night: 'Night' };
 const WX_NAME: Record<Weather, string> = { clear: 'Clear', rain: 'Rain', snow: 'Snow' };
-const OPPS: (SystemId | 'random')[] = [...SYSTEM_ORDER, 'random'];
+const OPPS: (SystemId | 'random' | 'own')[] = ['own', ...SYSTEM_ORDER, 'random'];
+const CLUB_IDS = [...CLUBS.map((c) => c.id), 'random'];
+const stars = (r: number) => '★'.repeat(r + 3) + '☆'.repeat(2 - r);
+const clubText = (id: string) => (id === 'random' ? 'Surprise me' : `${clubById(id).name} ${stars(clubById(id).rating)}`);
 const BLURB: Record<SystemId, string> = {
   positional: 'Keep the ball, build from the back, five across the front when they have it.',
   press: 'Push up and go man for man: lose it in your own half and they are on you.',
   midblock: 'Sit in a block of five and four, then break fast when they win it.',
   direct: 'Long balls up to two strikers, and danger from every set piece.',
 };
-const oppName = (o: SystemId | 'random') => (o === 'random' ? 'Surprise me' : systemInfo(o).name);
+const oppName = (o: SystemId | 'random' | 'own', club = 'rovers') => (o === 'random' ? 'Surprise me' : o === 'own' ? (club === 'random' ? 'Their usual' : `Their usual · ${systemInfo(clubById(club).system).name}`) : systemInfo(o).name);
 
 type Row = { key: string; label: string; value?: () => string; change?: (d: number) => void; pick?: () => void };
 
@@ -76,10 +80,11 @@ export class MainMenu {
     const cycle = <T,>(list: readonly T[], cur: T, d: number) => list[(list.indexOf(cur) + d + list.length) % list.length];
     this.rows = [
       ...(this.canResume ? [{ key: 'resume', label: 'RESUME', value: () => 'back to the match', pick: () => this.onResume() }] : []),
-      { key: 'quick', label: 'QUICK MATCH', value: () => 'vs Rovers', pick: () => this.onQuickMatch({ ...this.settings }) },
+      { key: 'quick', label: 'QUICK MATCH', value: () => (s.club && s.club !== 'random' ? `vs ${clubById(s.club).name}` : s.club === 'random' ? 'vs a surprise' : 'vs Rovers'), pick: () => this.onQuickMatch({ ...this.settings }) },
       { key: 'cup', label: 'CUP', value: () => this.cupText(), pick: () => this.onCup() },
       { key: 'level', label: 'DIFFICULTY', value: () => LEVEL_NAME[s.level], change: (d) => { s.level = cycle(DIFFICULTIES, s.level, d); } },
-      { key: 'opp', label: 'OPPONENT', value: () => `Rovers · ${oppName(s.opp)}`, change: (d) => { s.opp = cycle(OPPS, s.opp, d); } },
+      { key: 'club', label: 'OPPONENT', value: () => clubText(s.club ?? 'rovers'), change: (d) => { s.club = cycle(CLUB_IDS, s.club ?? 'rovers', d); } },
+      { key: 'opp', label: 'TACTICS', value: () => oppName(s.opp, s.club), change: (d) => { s.opp = cycle(OPPS, s.opp, d); } },
       { key: 'len', label: 'MATCH LENGTH', value: () => `${(s.halfLen * 2) / 60} min`, change: (d) => { s.halfLen = cycle(HALF_LENGTHS, s.halfLen, d); } },
       { key: 'wx', label: 'WEATHER', value: () => WX_NAME[s.weather], change: (d) => { s.weather = cycle(WEATHERS, s.weather, d); } },
       { key: 'time', label: 'TIME OF DAY', value: () => TIME_NAME[s.time], change: (d) => { s.time = cycle(TIMES, s.time, d); } },
@@ -113,17 +118,21 @@ export class MainMenu {
       b.querySelector('em')!.textContent = this.rows[i].value?.() ?? '';
     });
     const s = this.settings;
-    const info = s.opp === 'random' ? null : systemInfo(s.opp);
+    const club = s.club && s.club !== 'random' ? clubById(s.club) : null;
+    const sysId = s.opp === 'own' ? club?.system ?? null : s.opp === 'random' ? null : s.opp;
+    const info = sysId ? systemInfo(sysId) : null;
+    const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
     const results = lastResults();
     this.card.innerHTML = `
       <div class="mm-h">NEXT MATCH</div>
-      <div class="mm-vs"><b>TFC</b><span>vs</span><b>ROVERS</b></div>
+      <div class="mm-vs"><b>TFC</b><span>vs</span><b${club ? ` style="color:${hex(club.kit.shirt === 0x26292f ? club.kit.socks : club.kit.shirt)}"` : ''}>${club ? club.short : '?'}</b></div>
+      ${club ? `<div class="mm-meta">Strength <span class="mm-stars">${stars(club.rating)}</span></div>` : '<div class="mm-meta">A club picked at random at kick-off</div>'}
       <div class="mm-sys">${info ? `${info.name} <small>${info.shape}</small>` : 'A way of playing you won\'t know until kick-off'}</div>
-      ${s.opp !== 'random' ? `<div class="mm-desc">${BLURB[s.opp]}</div>` : ''}
+      ${sysId ? `<div class="mm-desc">${BLURB[sysId]}</div>` : ''}
       <div class="mm-meta">${LEVEL_NAME[s.level]} · ${TIME_NAME[s.time]} · ${WX_NAME[s.weather]} · ${(s.halfLen * 2) / 60} minutes</div>
       <div class="mm-h mm-h2">LAST RESULTS</div>
       <div class="mm-form">${results.length ? results.map((r) => `<span class="mm-${r.r}" title="${r.score}">${r.r.toUpperCase()}</span>`).join('') : '<em>No matches yet</em>'}</div>
-      ${results.length ? `<div class="mm-lastscore">Last time: TFC ${results[results.length - 1].score} Rovers</div>` : ''}`;
+      ${results.length ? `<div class="mm-lastscore">Last time: TFC ${results[results.length - 1].score}</div>` : ''}`;
   }
 
   show(canResume: boolean) {
@@ -195,6 +204,7 @@ export function loadSettings(def: MatchSettings): MatchSettings {
     if (!s) return def;
     return {
       opp: OPPS.includes(s.opp as SystemId) ? (s.opp as MatchSettings['opp']) : def.opp,
+      club: CLUB_IDS.includes(s.club ?? '') ? s.club : 'rovers',
       halfLen: HALF_LENGTHS.includes(s.halfLen ?? 0) ? s.halfLen! : def.halfLen,
       time: TIMES.includes(s.time as Time) ? (s.time as Time) : def.time,
       weather: WEATHERS.includes(s.weather as Weather) ? (s.weather as Weather) : def.weather,
