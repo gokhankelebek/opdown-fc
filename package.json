@@ -49,7 +49,8 @@
     "netsync": "tsx tools/netsync.ts",
     "attack": "tsx tools/attack.ts",
     "fatigue": "tsx tools/fatigue.ts",
-    "difficulty": "tsx tools/difficulty.ts"
+    "difficulty": "tsx tools/difficulty.ts",
+    "wingers": "tsx tools/wingers.ts"
   },
   "dependencies": {
     "lil-gui": "^0.20.0",

@@ -76,6 +76,32 @@ Ideas taken from positional play (Guardiola, Arteta) and De Zerbi's build-up, ap
   - `npm run midfield` measures, for each side: passes per spell of possession, the share of spells with 5 or more passes, line-breaking passes per 100 completed passes, receptions between the lines per 100, the man on the ball's open, forward and beyond-midfield options, up-back-through moves, passes lost in your own half, shots and goals.
   - In CPU-vs-CPU tests, the CPU playing your team receives between the lines a little more often and plays up-back-through more often. It also loses slightly more passes in its own half, and possessions are a little shorter.
 
+## Wingers on the ball: run with it, cross, cut inside (`npm run wingers`)
+
+The CPU on your side (C, and the tests) used to have its wingers give the ball up straight away, and cross only from
+the byline. Now a winger who gets it:
+
+- **makes a plan, once, when he gets it**: cut inside or go down the line (an inverted winger, his stronger foot on
+  the inside, cuts in 70% of the time; the others 40%), and whether he goes himself or looks for a runner;
+- **runs with it** when he has room or only his full-back to beat (one man within 8 m, nobody else within 12),
+  instead of passing it straight back inside or slipping the striker in every time;
+- **cutting inside** drives across the front of the box towards its corner and **bends a shot** at the far post from
+  there (from inside 25 m), without waiting for a clear lane;
+- **going down the line** whips in an **early cross** from level with the box when a team-mate in it is free (more
+  likely the more men are in there and the further on he is), or goes on to the byline for the cut-back.
+
+Measured over 12 CPU vs CPU matches (8 minutes each):
+
+| | your side before | your side now | Rovers | real football |
+|---|---|---|---|---|
+| Crosses a match | 2.8 | 4.7 | 3–4 | |
+| Goals from crosses | 17% | 19% | 15–17% | 15–20% |
+| Wingers' share of the shots | 3% | 6% | 18–26% | about 25% |
+
+Your side's wingers still shoot far too little: they have the ball in the attacking third only about a fifth of the
+time and lose it often when they take a man on. That's the next thing to work on (their dribbling against a full-back).
+Rovers' wingers are close to real.
+
 ## Difficulty: Easy / Normal / Hard (`npm run difficulty`)
 
 On the title screen. Only Rovers change; your side is the same at every level.

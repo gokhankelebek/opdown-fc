@@ -18,6 +18,8 @@ export interface Autopilot {
   oneTwoAt: number;
   /** what it chose, for tests (one-twos, through balls, cut-backs...) */
   log?: Record<string, number>;
+  /** a winger's plan while he has it: cut inside, or down the line (chosen once, when he gets it) */
+  wing?: { p: Player; plan: 'in' | 'line'; go: boolean; at: number };
 }
 
 export const newAutopilot = (): Autopilot => ({ holdLeft: 0, aim: { x: 0, y: 1 }, release: false, frame: 0, lastPass: -999, lastPasser: null, oneTwoAt: -999 });
@@ -157,12 +159,29 @@ export function cpuInput(w: World, m: Autopilot): InputState {
     // in range and in front of goal: shoot for the far corner
     // (a defender standing off him at the edge of the box doesn't stop a shot: he'll bend it round him;
     //  inside the box he just hits it, through bodies if he has to)
-    if (gd < 22 && Math.abs(p.x) < 15 && gy > 6 && (!laneBlocked(w, p.x, p.y, 0, HALF_L) || gd < 16 || (gd < 19 && press1 > 1.6 && wob(m, 8) < 0.6))) {
+    // (a winger who has cut inside onto his stronger foot doesn't wait for a clear lane: from the edge of
+    //  the box he bends it round the defender towards the far post, the shot he cut in for)
+    const curler = m.wing?.p === p && m.wing.plan === 'in' && gd < 25 && Math.abs(p.x) < 19 && gy > 10 && press1 > 0.9;
+    if (curler || (gd < 22 && Math.abs(p.x) < 15 && gy > 6 && (!laneBlocked(w, p.x, p.y, 0, HALF_L) || gd < 16 || (gd < 19 && press1 > 1.6 && wob(m, 8) < 0.6)))) {
+      if (curler) note(m, 'cut inside and shoot');
       // not always the perfect corner, not always the right power, sometimes wide
       const tx = (p.x > 0 ? -1 : 1) * (0.3 + wob(m, 1) * 4.6);
       return press(m, unit(tx - p.x, gy), 10 + Math.floor(wob(m, 2) * 22));
     }
     const since0 = m.frame - m.lastPass;
+    // a winger: room ahead of him, or just his full-back to beat (one man within 8 m, nobody else within 12)
+    const isW = playerRole(w, 'us', p) === 'W';
+    const near8 = w.opp.filter((o) => len(o.x - p.x, o.y - p.y) < 8).length;
+    const near12 = w.opp.filter((o) => len(o.x - p.x, o.y - p.y) < 12).length;
+    const roomAhead = near8 <= 1 && near12 <= 2;
+    // (and then he mostly takes his man on himself rather than slipping the runner in every time)
+    // (his plan is made once, when he gets it: cut inside or down the line, and whether he goes himself)
+    // (a new plan each time he gets it: a pass by anyone since the last one means a new possession)
+    if (isW && (m.wing?.p !== p || m.lastPass > m.wing.at)) {
+      const inverted = (p.ph.foot === 'R') === (p.x < 0);
+      m.wing = { p, plan: wob(m, 15) < (inverted ? 0.7 : 0.4) ? 'in' : 'line', go: wob(m, 17) < 0.7, at: m.frame };
+    }
+    const ownGo = isW && ((!!m.wing?.go && Math.abs(p.x) > 11 && p.y > -15 && roomAhead) || (m.wing?.plan === 'in' && p.y > HALF_L - 40));
     // the one-two: he gave it and went; if he's now free ahead of you, give it straight back
     const g = m.lastPasser;
     // (only to get past someone: he's run beyond a defender who was between them, he's still
@@ -178,23 +197,44 @@ export function cpuInput(w: World, m: Autopilot): InputState {
     // (played the moment he goes, while he's still onside: into the space beyond their line, so the
     //  lane that matters is the one to that space, past the midfield, not to the runner among them)
     const rb = w.runBehind;
-    if (rb && rb.p !== p && since0 > 10 && w.t - rb.t > 0.12 && rb.p.y > p.y + 4 && !offsideNow(w, 'us', rb.p) && press1 > 1.8) {
+    if (rb && rb.p !== p && !ownGo && since0 > 10 && w.t - rb.t > 0.12 && rb.p.y > p.y + 4 && !offsideNow(w, 'us', rb.p) && press1 > 1.8) {
       if (throughSpot(w, p, rb.p, rb.x).margin > 0) {
         m.lastPass = m.frame; m.lastPasser = p; note(m, 'through ball');
         return press(m, unit(rb.p.x - p.x, rb.p.y - p.y), 1);
       }
     }
+    // a winger with it, wide in their half: an early cross if a man is attacking the box; otherwise
+    // the inverted winger (his stronger foot on the inside: a right-footer on the left) cuts inside onto
+    // it for a shot from the edge of the box (Salah, Saka, Robben); the others go down the line for the
+    // cut-back or the cross at the byline. (The plan is made once, when he gets the ball.)
+    let cutIn = false;
+    if (playerRole(w, 'us', p) === 'W' && Math.abs(p.x) > 9 && p.y > HALF_L - 40) {
+      cutIn = m.wing?.p === p && m.wing.plan === 'in';
+      // the early cross: from wide, level with the box or a little short of it, to a man in it who's free
+      if (Math.abs(p.x) > 13 && p.y > HALF_L - 30 && p.y < HALF_L - 6) {
+        const pref = (t: Player) => freeOf(w, t) + (playerRole(w, 'us', t) === 'ST' ? 1.5 : 0);
+        const box = w.team.filter((t) => t !== p && t.y > HALF_L - 17 && t.y < HALF_L - 2 && Math.abs(t.x) < 11 && freeOf(w, t) > 2.2 && !offsideNow(w, 'us', t))
+          .sort((a, c) => pref(c) - pref(a));
+        // (more likely the further on he is and the more men he has in there; less for the one cutting in)
+        const chance = 0.1 * box.length * (p.y > HALF_L - 20 ? 1.6 : 1);
+        if (!cutIn && box[0] && since0 > 10 && wob(m, 16) < chance) { m.lastPass = m.frame; m.lastPasser = p; note(m, 'early cross'); return press(m, unit(box[0].x - p.x, box[0].y - p.y), 1); }
+      }
+    }
     // through their lines: the moment a man is free between their midfield and their back line (or
     // beyond it), with the lane open, that's the pass (after a look up). Everything before it was
     // patience: keep the ball moving until this is on.
-    if (since0 > 18) {
+    // (a winger cutting inside keeps it: he's going for the shot. And a winger who gets it wide with
+    //  grass in front of him runs with it, down the line at their full-back: that's his job, rather
+    //  than giving it straight back inside)
+    const goingIn = (cutIn && p.y > HALF_L - 36) || (isW && Math.abs(p.x) > 11 && p.y > -15 && p.y < HALF_L - 12 && roomAhead);
+    if (since0 > 18 && !goingIn) {
       const t = bestPass(w, p, 2, true);
       if (t) { m.lastPass = m.frame; m.lastPasser = p; note(m, 'line break'); return press(m, unit(t.x - p.x, t.y - p.y), 1); }
     }
     // the ball out to the winger: from midfield, a winger high and wide on their full-back's shoulder
     // and free, with the lane open, that's the pass (often a diagonal, switching the play): he gets it
     // facing their goal with his man to beat, rather than with everyone in front of him
-    if (since0 > 12 && p.y > -25 && p.y < HALF_L - 30) {
+    if (since0 > 12 && !goingIn && p.y > -25 && p.y < HALF_L - 30) {
       const wg = w.team.filter((t) => t !== p && playerRole(w, 'us', t) === 'W' && t.y > p.y + 10 && Math.abs(t.x) > 12
         && len(t.x - p.x, t.y - p.y) < 42 && freeOf(w, t) > 3 && !offsideNow(w, 'us', t) && !laneBlocked(w, p.x, p.y, t.x, t.y))
         .sort((a, c) => freeOf(w, c) - freeOf(w, a))[0];
@@ -223,9 +263,9 @@ export function cpuInput(w: World, m: Autopilot): InputState {
       if (t) { m.lastPass = m.frame; m.lastPasser = p; note(m, 'lay-off'); return press(m, unit(t.x - p.x, t.y - p.y), 1); }
     }
     // at the far end of his zone (a centre-back past halfway, a full-back nearing the box): move it on
-    if (pastZone(w, 'us', p) && m.frame - m.lastPass > 20) {
+    if (pastZone(w, 'us', p) && m.frame - m.lastPass > 20 && !goingIn) {
       const t = bestPass(w, p, -12);
-      if (t) { m.lastPass = m.frame; m.lastPasser = p; return press(m, unit(t.x - p.x, t.y - p.y), 1); }
+      if (t) { m.lastPass = m.frame; m.lastPasser = p; note(m, 'end of his zone'); return press(m, unit(t.x - p.x, t.y - p.y), 1); }
     }
     // closed down (a man facing him up, even at a jockeying distance), or a runner's free ahead: pass
     const since = m.frame - m.lastPass;
@@ -239,9 +279,10 @@ export function cpuInput(w: World, m: Autopilot): InputState {
     }
     const stepIn = cb && p.y >= -HALF_L / 3 && p.y < -2 && !w.opp.some((o) => o.y > p.y - 1 && len(o.x - p.x, o.y - p.y) < 9);
     if (stepIn && press1 > 4) return { x: -p.x * 0.02, y: 1, button: false };
-    if (press1 < 3.2 || since > 90) {
+    // (cutting in, he takes his man on: he only gives it up when he's right on him)
+    if ((goingIn ? press1 < 1.6 : press1 < 3.2) || since > 90) {
       const t = bestPass(w, p, press1 < 3.2 ? -12 : 4);
-      if (t && since > 20) { m.lastPass = m.frame; m.lastPasser = p; return press(m, unit(t.x - p.x, t.y - p.y), 1); }
+      if (t && since > 20) { m.lastPass = m.frame; m.lastPasser = p; note(m, press1 < 3.2 ? 'closed down' : 'waited'); return press(m, unit(t.x - p.x, t.y - p.y), 1); }
       // nothing on and he's being closed down: back to a free centre-back stepping up in midfield,
       // who starts it again (how real sides recycle it rather than force it)
       if (press1 < 3.2 && since > 20 && p.y > -HALF_L / 3) {
@@ -254,6 +295,12 @@ export function cpuInput(w: World, m: Autopilot): InputState {
     // a wide man short of the final third goes down the line; otherwise towards goal
     // (and in the final third he keeps going down the line to the byline, for the pull-back)
     let ax = Math.abs(p.x) > 14 && p.y < HALF_L - 25 ? 0 : Math.abs(p.x) > 12 && p.y < HALF_L - 7 ? 0 : gx * 0.4, ay = gy;
+    // cutting inside: across the front of the box, diagonally, towards the edge of the D on his side
+    // (the shot comes from the "in range and in front of goal" check above, once he's there)
+    if (cutIn && p.y > HALF_L - 36) {
+      const tx = Math.sign(p.x) * 11, ty = Math.max(p.y + 3, HALF_L - 19);
+      ax = (tx - p.x) * 1.2; ay = ty - p.y;
+    }
     for (const o of w.opp) {
       const dx = p.x - o.x, dy = p.y - o.y, d = len(dx, dy);
       if (d < 6 && o.y > p.y) ax += (dx / d) * 10;
