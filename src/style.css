@@ -462,3 +462,5 @@ body { touch-action: none; -webkit-user-select: none; user-select: none; }
 .netnote { position: absolute; left: 50%; top: 78px; transform: translateX(-50%); display: none; padding: 10px 18px; border-radius: 12px; background: rgba(20,23,28,.92); border: 2px solid var(--gold); color: #fff; font: 700 15px 'Space Grotesk', system-ui; pointer-events: none; z-index: 20; text-align: center; }
 .netnote.on { display: block; }
 .netnote small { display: block; font-weight: 500; font-size: 12px; color: #a9b2bd; margin-top: 2px; }
+.looks .flipchip.on { background: var(--gold); color: #14171c; }
+.radar.flip { transform: rotate(180deg); }

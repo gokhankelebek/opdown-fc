@@ -76,6 +76,13 @@ Ideas taken from positional play (Guardiola, Arteta) and De Zerbi's build-up, ap
   - `npm run midfield` measures, for each side: passes per spell of possession, the share of spells with 5 or more passes, line-breaking passes per 100 completed passes, receptions between the lines per 100, the man on the ball's open, forward and beyond-midfield options, up-back-through moves, passes lost in your own half, shots and goals.
   - In CPU-vs-CPU tests, the CPU playing your team receives between the lines a little more often and plays up-back-through more often. It also loses slightly more passes in its own half, and possessions are a little shorter.
 
+## Camera from the other end (`B`, the ⇅ chip)
+
+`B` (or the ⇅ chip next to the camera chip) turns every camera round 180°: top, TV, low TV, end-on, tactical and
+player all look from Rovers' end, so Rovers attack up the screen. Your stick turns with it (up is always up the
+screen), and so does the radar. It's remembered. Online, the guest's game (he plays Rovers) turns round by itself
+when he joins, so he attacks up his screen; `B` turns it back.
+
 ## Title screen and match settings (`node tools/menu.mjs`)
 
 The game opens on a title screen (after the "Menu" artboard in *Topdown FC — Look of the Game*) instead of going

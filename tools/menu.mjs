@@ -77,6 +77,22 @@ try {
   await page.waitForTimeout(1200);
   check(!(await page.isVisible('.mainmenu.on')) && (await page.evaluate(() => window.world.clock)) > c1, 'Resume: back to the match, and it carries on');
   await page.screenshot({ path: `${out}/match.png` });
+
+  // B: every camera from the other end; your stick turns with it (up the screen is now down the pitch)
+  await page.keyboard.press('b');
+  await page.waitForTimeout(1500);
+  const yaw = await page.evaluate(() => window.scene.camYaw);
+  check(Math.abs(Math.abs(yaw) - Math.PI) < 0.15, `B turns the camera round (${(yaw * 180 / Math.PI).toFixed(0)}°)`);
+  check(await page.evaluate(() => document.querySelector('.flipchip').classList.contains('on')), 'the ⇅ chip shows it');
+  await page.screenshot({ path: `${out}/flipped.png` });
+  await page.waitForFunction(() => { const w = window.world; return !w.setPiece && !w.throwIn && w.phase === 'play' && w.resetT <= 0; }, null, { timeout: 30000, polling: 50 }).catch(() => {});
+  await page.keyboard.down('w');
+  await page.waitForTimeout(700);
+  const vy = await page.evaluate(() => window.world.player.vy);
+  await page.keyboard.up('w');
+  check(vy < -2, `with it turned, up on the stick runs your man up the screen: towards your own goal (vy ${vy.toFixed(1)})`);
+  check(await page.evaluate(() => localStorage.getItem('tfc.camFlip') === '1'), 'remembered');
+  await page.keyboard.press('b');
   await browser.close();
 } finally { try { process.kill(-vite.pid); } catch {} }
 process.exit(bad ? 1 : 0);

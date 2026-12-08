@@ -46,6 +46,9 @@ export class Hud {
   onTimeTap: () => void = () => {};
   onWeatherTap: () => void = () => {};
   onCamTap: () => void = () => {};
+  /** the ⇅ chip: every camera turned round (set by main) */
+  onFlipTap: () => void = () => {};
+  setFlip(on: boolean) { this.root.querySelector('.flipchip')!.classList.toggle('on', on); this.radar?.classList.toggle('flip', on); }
   onQualityTap: () => void = () => {};
   onSoundTap: () => void = () => {};
   setSound(on: boolean) { this.root.querySelector('.sndchip')!.textContent = on ? '🔊 Sound' : '🔇 Muted'; }
@@ -90,14 +93,14 @@ export class Hud {
       <div class="opp"></div>
       <div class="banner"></div>
       <div class="throwhint"><b>THROW-IN</b> aim with the stick · <b>tap</b> to his feet · <b>hold</b> long throw</div>
-      <div class="looks"><button class="qchip" aria-label="Quality"></button><button class="camchip" aria-label="Camera"></button><button class="timechip" aria-label="Time of day"></button><button class="wxchip" aria-label="Weather"></button><button class="sndchip" aria-label="Sound"></button><button class="playchip" aria-label="Players">👥 1P</button><button class="menuchip" aria-label="Menu">☰ Menu</button></div>
+      <div class="looks"><button class="qchip" aria-label="Quality"></button><button class="camchip" aria-label="Camera"></button><button class="flipchip" aria-label="Turn the camera round" title="Turn the camera round (B)">⇅</button><button class="timechip" aria-label="Time of day"></button><button class="wxchip" aria-label="Weather"></button><button class="sndchip" aria-label="Sound"></button><button class="playchip" aria-label="Players">👥 1P</button><button class="menuchip" aria-label="Menu">☰ Menu</button></div>
       <div class="replaybadge"><b>REPLAY</b><span>${isTouch ? 'tap to skip' : 'Space to skip'}</span></div>
       <div class="intro"><div class="ititle"><span class="t home">TOPDOWN FC</span><span class="vs">vs</span><span class="t away">ROVERS</span></div><div class="isub"></div><div class="iskip">${isTouch ? 'tap to skip' : 'Space to skip'}</div></div>
       <div class="lower3"><div class="l3top"></div><div class="l3sub"></div></div>
       <button class="helpchip" aria-label="Controls">${isTouch ? '?' : '<b>H</b> help'}</button>
       <div class="help">${isTouch
         ? '<h3>Controls</h3><ul><li><b>Left thumb</b> run</li><li><b>KICK</b> tap = pass · hold = shoot (or a longer pass)</li><li>Steer right after a shot to curl it</li><li><b>GK</b> take the keeper</li><li><b>TEAM</b> line-ups, profiles and substitutions (or tap the player card)</li><li>Tap the Rovers bar to change their system · tap the radar to enlarge it</li><li>The chips at the top: time of day and weather</li></ul><p>Tap <b>?</b> to close</p>'
-        : '<h3>Controls</h3><ul><li><b>Arrows / WASD</b> run</li><li><b>Space</b> tap = pass · hold = shoot, or away from goal a longer pass (the longer you hold, the longer it goes)</li><li>Steer right after a shot = <b>aftertouch</b></li><li>After a pass you control the receiver</li><li>Press as a high ball arrives = <b>volley / header</b></li></ul><ul class="keys"><li><b>Q</b> keeper</li><li><b>C</b> CPU vs CPU</li><li><b>I</b> stats</li><li><b>P</b> team sheet &amp; subs</li><li><b>U</b> sound on / off</li><li><b>1–6</b> camera: top, TV, low TV, end-on, tactical, player · <b>V</b> next</li><li><b>-</b> / <b>=</b> zoom · <b>[</b> / <b>]</b> tilt · <b>,</b> / <b>.</b> turn · <b>0</b> reset</li><li><b>L</b> match length</li><li><b>T</b> Rovers system</li><li><b>M</b> radar</li><li><b>O</b> quality</li><li><b>N</b> day / sunset / night</li><li><b>F</b> clear / rain / snow</li><li><b>R</b> new match</li><li><b>G</b> tuning</li></ul><p>Press <b>H</b> to close</p>'}</div>
+        : '<h3>Controls</h3><ul><li><b>Arrows / WASD</b> run</li><li><b>Space</b> tap = pass · hold = shoot, or away from goal a longer pass (the longer you hold, the longer it goes)</li><li>Steer right after a shot = <b>aftertouch</b></li><li>After a pass you control the receiver</li><li>Press as a high ball arrives = <b>volley / header</b></li></ul><ul class="keys"><li><b>Q</b> keeper</li><li><b>C</b> CPU vs CPU</li><li><b>I</b> stats</li><li><b>P</b> team sheet &amp; subs</li><li><b>U</b> sound on / off</li><li><b>1–6</b> camera: top, TV, low TV, end-on, tactical, player · <b>V</b> next · <b>B</b> from the other end</li><li><b>-</b> / <b>=</b> zoom · <b>[</b> / <b>]</b> tilt · <b>,</b> / <b>.</b> turn · <b>0</b> reset</li><li><b>L</b> match length</li><li><b>T</b> Rovers system</li><li><b>M</b> radar</li><li><b>O</b> quality</li><li><b>N</b> day / sunset / night</li><li><b>F</b> clear / rain / snow</li><li><b>R</b> new match</li><li><b>G</b> tuning</li></ul><p>Press <b>H</b> to close</p>'}</div>
       <div class="card"></div>
       <canvas class="radar" width="240" height="360" aria-label="Radar"></canvas>
       <div class="power"><span>SHOT</span><div class="bar"><div class="fill"></div></div></div>
@@ -153,7 +156,7 @@ export class Hud {
     const cb = root.querySelector<HTMLElement>('.cpubtn')!;
     cb.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); this.onCpuToggle(); }, { passive: false });
     cb.addEventListener('click', () => this.onCpuToggle());
-    for (const [sel, fn] of [['.qchip', () => this.onQualityTap()], ['.camchip', () => this.onCamTap()], ['.timechip', () => this.onTimeTap()], ['.wxchip', () => this.onWeatherTap()], ['.sndchip', () => this.onSoundTap()], ['.playchip', () => this.onPlayTap()], ['.menuchip', () => this.onMenuTap()]] as const) {
+    for (const [sel, fn] of [['.qchip', () => this.onQualityTap()], ['.camchip', () => this.onCamTap()], ['.flipchip', () => this.onFlipTap()], ['.timechip', () => this.onTimeTap()], ['.wxchip', () => this.onWeatherTap()], ['.sndchip', () => this.onSoundTap()], ['.playchip', () => this.onPlayTap()], ['.menuchip', () => this.onMenuTap()]] as const) {
       const el = root.querySelector<HTMLElement>(sel)!;
       el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); fn(); }, { passive: false });
       el.addEventListener('click', (e) => { (e.currentTarget as HTMLElement).blur(); fn(); });

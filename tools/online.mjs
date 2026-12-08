@@ -57,6 +57,8 @@ try {
   await guest.goto(link, { waitUntil: 'networkidle' });
   await guest.waitForFunction(() => document.querySelector('.playchip')?.textContent?.includes('Rovers'), null, { timeout: 25000 });
   check(!(await guest.isVisible('.mainmenu.on')) && !(await guest.isVisible('.playmenu.on')), 'the link joins straight away (no menus left on his screen)');
+  await guest.waitForTimeout(1500);
+  check(Math.abs(Math.abs(await guest.evaluate(() => window.scene.camYaw)) - Math.PI) < 0.2, 'his camera turns round by itself: he attacks up his screen');
   check(!(await guest.evaluate(() => location.search.includes('join='))), 'the join code is gone from his address bar (a reload won\'t try again)');
   await guest.waitForTimeout(1500);
   const waitNote = await guest.textContent('.netnote');
@@ -99,7 +101,8 @@ try {
     await guest.waitForTimeout(700);
     // while the stick is held: his man (whoever it is now) is running right
     const vs = [];
-    for (let i = 0; i < 6; i++) { vs.push(await host.evaluate(() => { const w = window.world, m = w.p2Man; return m && !w.setPiece && !w.throwIn && w.resetT <= 0 && !w.oppCarrier ? m.vx : null; })); await host.waitForTimeout(100); }
+    // (his camera is turned round, from Rovers' end: right on his screen is the other way on the pitch)
+    for (let i = 0; i < 6; i++) { vs.push(await host.evaluate(() => { const w = window.world, m = w.p2Man; return m && !w.setPiece && !w.throwIn && w.resetT <= 0 && !w.oppCarrier ? -m.vx : null; })); await host.waitForTimeout(100); }
     await guest.keyboard.up('ArrowRight');
     const ok = vs.filter((v) => v !== null);
     moved = ok.length >= 4 ? ok.sort((a, b) => a - b)[Math.floor(ok.length / 2)] : 0;

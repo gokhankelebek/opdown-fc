@@ -136,6 +136,8 @@ export class GameScene {
   private started = false;
   /** the match camera: high behind (top), or side-on like TV (tv). Replays and the intro have their own. */
   camMode: CamPreset = 'top';
+  /** every camera turned round 180°: from Rovers' end (Rovers attack up the screen) */
+  camFlip = false;
   /** your adjustments to the camera: zoom (×), tilt (degrees up or down) and turn (degrees round) */
   camAdj = { zoom: 1, tilt: 0, turn: 0 };
   /** the camera as it is right now (eased towards the preset plus your adjustments) */
@@ -937,7 +939,7 @@ export class GameScene {
       const P = CAM_PRESETS[this.camMode];
       const wantDist = P.dist * this.camAdj.zoom * (portrait ? 1.15 : 1) * this.zoom;
       const wantEl = clampN(P.el + this.camAdj.tilt, 6, 89);
-      const wantYaw = P.yaw + this.camAdj.turn;
+      const wantYaw = P.yaw + this.camAdj.turn + (this.camFlip ? 180 : 0);
       const ease = 1 - Math.exp(-5 * frameDt);
       const c = this.camCur;
       c.dist += (wantDist - c.dist) * ease;
@@ -950,7 +952,7 @@ export class GameScene {
       let tx = this.camTarget.x * P.xFollow, tz = this.camTarget.z;
       if (this.camMode === 'player' && this.controlledModel) {
         const pp = this.controlledModel.root.position;
-        tx = pp.x; tz = pp.z - 6;
+        tx = pp.x; tz = pp.z + (this.camFlip ? 6 : -6);
       }
       const el = (c.el * Math.PI) / 180, yw = (c.yaw * Math.PI) / 180;
       this.camera.position.set(

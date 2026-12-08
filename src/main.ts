@@ -127,6 +127,7 @@ addEventListener('keydown', (e) => {
   if ((e.key === 'p' || e.key === 'P') && world.match) hud.team.toggle(world);
   if (e.key === 'Escape') { hud.stats.manual = false; hud.toggleHelp(false); if (hud.team.open) hud.team.toggle(world, false); skipShow(); }
   if (e.key === 'v' || e.key === 'V') nextCam();
+  if (e.key === 'b' || e.key === 'B') flipCam();
   if (e.key === 'h' || e.key === 'H' || e.key === '?') hud.toggleHelp();
   if ((e.key === 'c' || e.key === 'C') && world.match) toggleCpu();
   // L: match length 5 / 8 / 12 minutes (remembered)
@@ -144,11 +145,15 @@ try {
 // ---- camera: six presets (1–6, V or the chip cycles them), and your zoom (- / =), tilt ([ / ])
 // and turn (, / .) on top of whichever is on; 0 puts the preset back as it was. Remembered.
 function saveCam() {
-  try { localStorage.setItem('tfc.cam', scene.camMode); localStorage.setItem('tfc.camAdj', JSON.stringify(scene.camAdj)); } catch { /* private mode */ }
+  try {
+    localStorage.setItem('tfc.cam', scene.camMode); localStorage.setItem('tfc.camAdj', JSON.stringify(scene.camAdj));
+    // (online on the other player's computer the camera turns round by itself: that isn't kept)
+    if (mode !== 'guest') localStorage.setItem('tfc.camFlip', scene.camFlip ? '1' : '');
+  } catch { /* private mode */ }
 }
 function camNote() {
   const a = scene.camAdj, P = CAM_PRESETS[scene.camMode];
-  const bits = [`${P.icon} ${P.name}`];
+  const bits = [`${P.icon} ${P.name}${scene.camFlip ? ' · from Rovers\' end' : ''}`];
   if (Math.abs(a.zoom - 1) > 0.01) bits.push(`zoom ${a.zoom < 1 ? 'in' : 'out'} ${Math.round(Math.abs(1 / a.zoom - 1) * 100)}%`);
   if (a.tilt) bits.push(`tilt ${a.tilt > 0 ? '+' : ''}${a.tilt}°`);
   if (a.turn) bits.push(`turned ${a.turn > 0 ? '+' : ''}${a.turn}°`);
@@ -174,6 +179,14 @@ function adjustCam(k: string) {
   return true;
 }
 hud.onCamTap = nextCam;
+/** B or the ⇅ chip: every camera turned round, from the other end (Rovers attack up the screen) */
+function flipCam(on = !scene.camFlip) {
+  scene.camFlip = on;
+  hud.setFlip(on);
+  saveCam(); camNote();
+}
+hud.onFlipTap = () => flipCam();
+try { if (localStorage.getItem('tfc.camFlip') === '1') { scene.camFlip = true; hud.setFlip(true); } } catch { /* private mode */ }
 try {
   const m = localStorage.getItem('tfc.cam') as CamPreset | null;
   setCam(m && CAM_ORDER.includes(m) ? m : 'top');
@@ -476,6 +489,8 @@ async function setMode(m: Mode, code?: string) {
     if (cpu) toggleCpu();
     hud.stats.manual = false;
     guestSync = new SyncGuest(world);
+    // he plays Rovers: his cameras from Rovers' end, so he attacks up his screen too (B turns it back)
+    flipCam(true);
     menu.toggle(false);
     mainMenu.hide();
     hud.setPlayers('👥 Rovers');
