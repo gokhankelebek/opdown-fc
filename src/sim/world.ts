@@ -5840,16 +5840,44 @@ function keeperRelease(w: World, dx: number, dy: number, charge: number) {
     w.passes++;
     w.gkShort++;
   } else {
-    // long: a big kick (your aim, or towards your striker when nobody's free)
+    // long: a kick out of his hands (or a long goal kick) dropped onto one of your men. The stick
+    // picks the direction, the hold how far; he picks the man nearest that (like Rovers' keeper
+    // does), leads him a little, and keeps it inside the pitch. Nobody that way: the spot itself.
     const power = charge >= tuning.tapTime ? clamp((charge - tuning.tapTime) / (tuning.maxHold - tuning.tapTime), 0, 1) : 0.6;
-    if (charge < tuning.tapTime) {
-      const st = w.team.find((t) => t.slot === 9) ?? w.team[0];
-      const l = len(st.x - hk.x, st.y - hk.y) || 1; dx = (st.x - hk.x) / l; dy = (st.y - hk.y) / l;
+    const want = 28 + 37 * power; // 28 m (a quick press) to 65 m (a full hold)
+    const aimedDir = charge >= tuning.tapTime && dirAimed(dx, dy);
+    let tgt: Player | null = null, ts = -Infinity;
+    for (const t of w.team) {
+      const vx = t.x - hk.x, vy = t.y - hk.y, d = len(vx, vy) || 1;
+      if (d < 18) continue; // a short one would have been rolled
+      const c = aimedDir ? (vx * dx + vy * dy) / d : 1;
+      if (aimedDir && c < 0.55) continue;
+      let open = 99;
+      for (const o of w.opp) open = Math.min(open, len(o.x - t.x, o.y - t.y));
+      const sc = c * 8 + Math.min(open, 8) * 0.5 - Math.abs(d - want) * (aimedDir ? 0.12 : 0.04) + (!aimedDir && t.slot === 9 ? 2 : 0);
+      if (sc > ts) { ts = sc; tgt = t; }
     }
-    const sp = 19 + 9 * power;
-    b.x = hk.x + dx * 0.6; b.y = hk.y + dy * 0.6; b.z = gk ? 0.12 : 0.8;
-    b.vx = dx * sp; b.vy = dy * sp; b.vz = 7 + 5 * power;
-    w.passTarget = null;
+    let lx: number, ly: number;
+    if (tgt) {
+      const T0 = 0.8 + len(tgt.x - hk.x, tgt.y - hk.y) * 0.035;
+      lx = tgt.x + tgt.vx * T0 * 0.5; ly = tgt.y + tgt.vy * T0 * 0.5;
+    } else {
+      let ux = dx, uy = dy;
+      if (!dirAimed(ux, uy)) { ux = 0; uy = 1; }
+      const ul = len(ux, uy) || 1;
+      lx = hk.x + (ux / ul) * want; ly = hk.y + (uy / ul) * want;
+    }
+    // inside the pitch, with room for the bounce
+    lx = clamp(lx, -HALF_W + 5, HALF_W - 5); ly = clamp(ly, -HALF_L + 20, HALF_L - 14);
+    // a keeper's kick isn't a pass: a few metres either way
+    lx += (rand(w) - 0.5) * 5; ly += (rand(w) - 0.5) * 5;
+    const d = len(lx - hk.x, ly - hk.y) || 1;
+    const ux = (lx - hk.x) / d, uy = (ly - hk.y) / d;
+    const T = 0.8 + d * 0.035;
+    const h = (d / T) * (1 + tuning.airDrag * T * 0.5);
+    b.x = hk.x + ux * 0.6; b.y = hk.y + uy * 0.6; b.z = gk ? 0.12 : 0.8;
+    b.vx = ux * h; b.vy = uy * h; b.vz = (GRAVITY * T) / 2;
+    w.passTarget = tgt; w.passAimX = lx; w.passAimY = ly;
     w.gkLong++;
   }
   w.gkWatchT = 4; w.gkWatchSide = 'us';

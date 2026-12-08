@@ -689,6 +689,16 @@ When the final whistle goes, a stats screen opens; **Space** / **KICK** (or its 
 
 xG uses a simple angle-and-distance model: about 0.6 from the six-yard box, 0.15–0.2 from the penalty spot, under 0.1 from the edge of the box; headers count about 60%, penalties 0.76. The stats only watch the match, so they never change how it plays. `npm run stats` plays 8 matches and checks the sheet adds up (goals, shots, passes, possession, scorers, ratings, every shot has a result).
 
+## Your keeper's kicks (`npm run gkkicks`)
+
+A kick out of his hands (or a long goal kick) is dropped onto one of your men, the way Rovers'
+keeper does it: the stick picks the direction, the hold how far (28 m for a quick press up to
+65 m for a full hold). He picks the man nearest that, leads him a little, and keeps the landing
+inside the pitch (a few metres of error, it's a keeper's kick). With nobody that way he kicks to
+the spot itself, still inside the pitch. Before: the kick went where the stick pointed at a fixed
+speed, so most went out (52% out of play, 9% to your man, 100% out when aimed wide). Now 0% out
+in the same 108 kicks.
+
 ## Winning the ball back (`npm run winback`)
 
 - **Who you're put on when they have it.** Control no longer just goes to the man nearest the ball,
