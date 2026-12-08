@@ -273,7 +273,9 @@ function frame(now: number) {
   frameInner(now);
   // online, hosting: what changed this frame goes to the other computer
   if (mode === 'host' && hostNet?.canSend()) {
-    hostNet.send({ p: hostSync.diff(), ev: lastEvents, m: { shot: scene.shot, introT: intro, replay: !!replay, look: [scene.time, scene.weather] } });
+    // (what player 2 is waiting for, if anything: he sees it on his screen)
+    const wait = mainMenu.open ? 'Waiting for the host to start the match' : hud.team.open ? 'The host is picking his team' : world.match && world.phase === 'full' ? 'Full time: either of you presses the button for a rematch' : '';
+    hostNet.send({ p: hostSync.diff(), ev: lastEvents, m: { shot: scene.shot, introT: intro, replay: !!replay, look: [scene.time, scene.weather], wait, rtt: 0 } });
   }
 }
 function frameInner(now: number) {
@@ -281,7 +283,8 @@ function frameInner(now: number) {
   last = now;
   countFrame(dt);
   input.poll();
-  if (mode === 'guest') { guestFrame(dt); requestAnimationFrame(frame); return; }
+  // (a fault drawing one frame must never stop his game: it would stop sending his stick too)
+  if (mode === 'guest') { try { guestFrame(dt); } catch (e) { console.error(e); } requestAnimationFrame(frame); return; }
   audio.frame(world, dt, intro >= 0 || !!replay || hud.team.open || mainMenu.open || (hud.stats.manual && world.phase !== 'full'));
   // the first match: the intro
   if (firstFrame) { firstFrame = false; if (world.match) mainMenu.show(false); }
@@ -326,7 +329,7 @@ function frameInner(now: number) {
     const p2raw = mode === 'local' ? input.readP2() : mode === 'host' ? hostNet?.input() ?? null : null;
     // full time: the kick button starts a rematch (works on touch too)
     if (world.phase === 'full') { if (fullAt < 0) { fullAt = world.t; if (world.match) { recordResult(world.goals, world.against); } } } else fullAt = -1;
-    if (world.match && world.phase === 'full' && world.t - fullAt > 1.2 && ((human.button && !world.prevButton) || (mode === 'local' && p2raw?.button && !world.p2Prev))) { newMatch(); hud.stats.manual = false; }
+    if (world.match && world.phase === 'full' && world.t - fullAt > 1.2 && ((human.button && !world.prevButton) || ((mode === 'local' || mode === 'host') && p2raw?.button && !world.p2Prev))) { newMatch(); hud.stats.manual = false; }
     // the game waits while you look at the stats mid-match
     if ((hud.stats.manual && world.phase !== 'full') || hud.team.open || mainMenu.open) { world.prevButton = inp.button; acc -= DT; continue; }
     // the TV camera looks at the pitch side-on: your stick turns with it
@@ -400,7 +403,7 @@ hud.onMenuTap = () => { if (mode !== 'guest') openMainMenu(); };
 
 // ---- the title screen: quick match and the match settings ----
 const mainMenu = new MainMenu(hudRoot, loadSettings({ opp: world.oppSystem, halfLen: world.halfLen, time: scene.time, weather: scene.weather }));
-mainMenu.playersText = () => (mode === 'local' ? '2 players · this computer' : mode === 'host' ? (hostNet?.connected ? 'Online · connected' : `Online · code ${hostNet?.code ?? ''}`) : '1 player vs CPU');
+mainMenu.playersText = () => (mode === 'local' ? '2 players · this computer' : mode === 'host' ? (hostNet?.connected ? 'Online · player 2 is in ✓' : `Online · waiting · code ${hostNet?.code ?? ''}`) : '1 player vs CPU');
 mainMenu.onPlayers = () => menu.toggle(true);
 mainMenu.onResume = () => mainMenu.hide();
 mainMenu.onQuickMatch = (s: MatchSettings) => {
@@ -438,23 +441,33 @@ async function setMode(m: Mode, code?: string) {
   }
   input.versus = false;
   if (m === 'host') {
-    if (hostNet) { menu.setStatus(`Your code: ${hostNet.code} · send it to player 2`); return; }
+    if (hostNet) { menu.showHost(hostNet.code, hostNet.link); menu.setStatus(hostNet.connected ? 'Player 2 is in: he plays Rovers' : 'Waiting for player 2…'); return; }
     menu.setStatus('Setting up…');
     const h = new OnlineHost();
-    h.onJoin = () => hostSync.reset();
-    h.onStatus = (t, on) => { menu.setStatus(t); hud.setPlayers(on ? '👥 Online' : `👥 ${h.code}`); };
+    h.onJoin = () => {
+      hostSync.reset();
+      // he's in: if you're on the title screen, it says so; mid-match, it carries on and he joins it
+      mainMenu.refresh();
+      showNet(mainMenu.open ? '' : 'Player 2 is in', 'he plays Rovers (light blue ring)', 3);
+    };
+    h.onStatus = (t, on) => { menu.setStatus(t); mainMenu.refresh(); if (!on) showNet('Player 2 dropped out', 'the computer plays Rovers until he is back', 4); };
     try {
       await h.start();
       hostNet = h; mode = 'host';
-      hud.setPlayers(`👥 ${h.code}`);
-      menu.setStatus(`Your code: ${h.code} · send it to player 2. Play on until they join`);
+      menu.showHost(h.code, h.link);
+      menu.setStatus('Waiting for player 2…');
+      mainMenu.refresh();
     } catch (e) { menu.setStatus(`Couldn't start an online match: ${(e as Error).message ?? e}`); h.stop(); }
     return;
   }
   // join
   menu.setStatus('Looking for the match…');
+  menu.showHost(null);
   const g = new OnlineGuest();
-  g.onStatus = (t, on) => { menu.setStatus(t); hud.setPlayers(on ? '👥 Rovers' : '👥 Offline'); if (!on) { menu.toggle(true); } };
+  g.onStatus = (t, on) => {
+    menu.setStatus(t);
+    if (mode === 'guest') { if (on) showNet('', '', 0); else showNet(t, g.reconnecting ? 'your game keeps trying for a minute and a half' : 'open the 👥 panel to join again', g.reconnecting ? 0 : 8); }
+  };
   try {
     await g.join(code ?? '');
     guestNet = g; mode = 'guest';
@@ -467,6 +480,37 @@ async function setMode(m: Mode, code?: string) {
     mainMenu.hide();
     hud.setPlayers('👥 Rovers');
   } catch (e) { menu.setStatus(`${(e as Error).message ?? e}`); g.stop(); }
+}
+
+/** a message across the top of the screen for online play (secs 0: until replaced) */
+const netNote = document.createElement('div');
+netNote.className = 'netnote';
+hudRoot.appendChild(netNote);
+let netNoteT = 0;
+function showNet(text: string, sub = '', secs = 0) {
+  netNote.innerHTML = text ? `${text}${sub ? `<small>${sub}</small>` : ''}` : '';
+  netNote.classList.toggle('on', !!text);
+  netNoteT = secs > 0 ? performance.now() + secs * 1000 : 0;
+}
+// the 👥 chip: who's playing, and online how quick the line is
+setInterval(() => {
+  if (netNoteT && performance.now() > netNoteT) showNet('');
+  const ms = (r: number) => (r ? ` · ${r} ms` : '');
+  if (mode === 'host' && hostNet) hud.setPlayers(hostNet.connected ? `👥 Online${ms(Math.round(hostNet.rtt))}${hostNet.shaky ? ' ⚠' : ''}` : `👥 ${hostNet.code}`);
+  if (mode === 'guest' && guestNet) hud.setPlayers(guestNet.connected ? `👥 Rovers${ms(guestNet.rtt)}` : '👥 Reconnecting');
+}, 500);
+
+// a join link (…?join=CODE): straight into that match
+{
+  const code = new URLSearchParams(location.search).get('join');
+  if (code && /^[A-Za-z0-9]{4}$/.test(code)) {
+    menu.setCode(code.toUpperCase());
+    menu.toggle(true);
+    void setMode('guest', code).then(() => {
+      // (out of the address bar, so a reload doesn't try again)
+      try { const q = new URLSearchParams(location.search); q.delete('join'); history.replaceState(null, '', `${location.pathname}${q.toString() ? `?${q}` : ''}`); } catch { /* fine */ }
+    });
+  }
 }
 
 /** online, on the other player's computer: send the stick, draw the host's match */
@@ -489,6 +533,11 @@ function guestFrame(dt: number) {
     meta = msg.m;
   }
   if (meta) {
+    // what we're waiting for (the host's menu, his team sheet, the rematch)
+    if (guestNet?.connected) {
+      if (meta.wait) showNet(meta.wait, '', 0);
+      else if (netNote.classList.contains('on') && !netNoteT) showNet('');
+    }
     scene.shot = meta.shot as typeof scene.shot;
     scene.introT = Math.max(0, meta.introT);
     hud.setReplay(meta.replay);
@@ -505,7 +554,7 @@ function guestFrame(dt: number) {
 }
 
 // handy for debugging in the browser console
-Object.assign(window as unknown as Record<string, unknown>, { world, tuning, scene, step, audio });
+Object.assign(window as unknown as Record<string, unknown>, { world, tuning, scene, step, audio, net: { get host() { return hostNet; }, get guest() { return guestNet; }, get mode() { return mode; } } });
 
 // ---- sound chip ----
 hud.onSoundTap = () => audio.toggle();

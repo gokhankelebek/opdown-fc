@@ -26,37 +26,59 @@ await new Promise((r) => setTimeout(r, 6000));
 const url = `http://localhost:${port}/?peer=127.0.0.1:${peerPort}`;
 try {
   const browser = await pw.chromium.launch({ args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
-  const open = async () => {
+  const newPage = async () => {
     const page = await browser.newPage({ viewport: { width: 1100, height: 680 } });
-    page.on('pageerror', (e) => console.log('  page error:', e.message, (e.stack ?? '').split('\n').slice(1, 4).join(' / ')));
-    await page.addInitScript(() => { localStorage.setItem('tfc.helpSeen', '1'); localStorage.setItem('tfc.quality', 'low'); });
-    await page.goto(url, { waitUntil: 'networkidle' });
-    // (the title screen first: Quick match, then the line-up)
-    await page.waitForSelector('.mainmenu.on', { timeout: 30000 }).then(() => page.click('.mm-item[data-key="quick"]')).catch(() => {});
-    await page.waitForSelector('.teamsheet.on .kickoff', { timeout: 30000 }).then(() => page.click('.teamsheet.on .kickoff')).catch(() => {});
-    await page.waitForTimeout(1000);
-    await page.keyboard.press('Escape');
+    page.on('pageerror', (e) => { console.log('  page error:', e.message, (e.stack ?? '').split('\n').slice(1, 4).join(' / ')); bad++; });
+    await page.addInitScript(() => {
+      localStorage.setItem('tfc.helpSeen', '1'); localStorage.setItem('tfc.quality', 'low'); localStorage.removeItem('tfc.settings');
+      // (keep hold of the browser-to-browser links, so the test can cut one as a bad Wi-Fi would)
+      const O = window.RTCPeerConnection; window.__pcs = [];
+      window.RTCPeerConnection = function (...a) { const pc = new O(...a); window.__pcs.push(pc); return pc; };
+      window.RTCPeerConnection.prototype = O.prototype;
+    });
     return page;
   };
-  const host = await open();
-  await host.click('.playchip');
+  // the host: the title screen, Players, host a match: a code and a link
+  const host = await newPage();
+  await host.goto(url, { waitUntil: 'networkidle' });
+  await host.waitForSelector('.mainmenu.on', { timeout: 30000 });
+  await host.click('.mm-item[data-key="players"]');
   await host.click('button[data-m="host"]');
-  await host.waitForFunction(() => /code/i.test(document.querySelector('.pm-status')?.textContent ?? '') && /[A-Z0-9]{4}/.test(document.querySelector('.playchip')?.textContent ?? ''), null, { timeout: 20000 });
-  const code = (await host.textContent('.playchip')).replace(/[^A-Z0-9]/g, '').slice(-4);
-  check(code.length === 4, `the host got a code (${code})`);
+  await host.waitForSelector('.pm-host.on', { timeout: 20000 });
+  const code = (await host.textContent('.pm-code')).trim();
+  const link = await host.inputValue('.pm-link input');
+  console.log(`  code ${code}, link ${link}`);
+  check(/^[A-Z0-9]{4}$/.test(code) && link.includes(`join=${code}`), 'the host gets a code and a link with it in');
   await host.click('.pm-close');
+  check(await host.isVisible('.mainmenu.on'), 'the host waits on the title screen (the lobby)');
 
-  const guest = await open();
-  await guest.click('.playchip');
-  await guest.fill('.pm-join input', code);
-  await guest.click('button[data-m="guest"]');
-  await guest.waitForFunction(() => document.querySelector('.playchip')?.textContent?.includes('Rovers'), null, { timeout: 20000 });
-  check(true, 'the guest joined');
-  await host.waitForFunction(() => document.querySelector('.playchip')?.textContent?.includes('Online'), null, { timeout: 10000 });
-  check(true, 'the host saw him arrive');
-  // kick off (the host's button), then let it run
+  // the guest opens the link: straight in, nothing to type
+  const guest = await newPage();
+  await guest.goto(link, { waitUntil: 'networkidle' });
+  await guest.waitForFunction(() => document.querySelector('.playchip')?.textContent?.includes('Rovers'), null, { timeout: 25000 });
+  check(!(await guest.isVisible('.mainmenu.on')) && !(await guest.isVisible('.playmenu.on')), 'the link joins straight away (no menus left on his screen)');
+  check(!(await guest.evaluate(() => location.search.includes('join='))), 'the join code is gone from his address bar (a reload won\'t try again)');
+  await guest.waitForTimeout(1500);
+  const waitNote = await guest.textContent('.netnote');
+  check(/waiting for the host/i.test(waitNote ?? ''), `while the host is on the title screen, he's told (${waitNote})`);
+  await host.waitForFunction(() => /player 2 is in/i.test(document.querySelector('.mm-item[data-key="players"]')?.textContent ?? ''), null, { timeout: 10000 });
+  check(true, "the host's title screen says player 2 is in");
+
+  // the host kicks off: Quick match, line-up, kick-off
+  await host.click('.mm-item[data-key="quick"]');
+  await host.waitForSelector('.teamsheet.on .kickoff', { timeout: 15000 });
+  await guest.waitForTimeout(800);
+  check(/picking his team/i.test((await guest.textContent('.netnote')) ?? ''), 'while the host picks his team, the guest is told');
+  await host.click('.teamsheet.on .kickoff');
+  await host.waitForTimeout(800);
   await host.keyboard.press('Space');
-  await host.waitForTimeout(4000);
+  await host.waitForTimeout(600);
+  await host.keyboard.press('Space');
+  await host.waitForTimeout(3500);
+  check(!(await guest.isVisible('.netnote.on')), 'the match is on: no message on his screen');
+  const chips = [await host.textContent('.playchip'), await guest.textContent('.playchip')];
+  console.log('  chips:', chips.join(' | '));
+  check(/ms/.test(chips[0]) && /ms/.test(chips[1]), 'both see how quick the line is (ms)');
 
   // the guest's copy follows the host's match
   const snap = (p) => p.evaluate(() => ({ t: window.world.t, bx: window.world.ball.x, by: window.world.ball.y, clock: window.world.clock, p2: !!window.world.p2, man: window.world.p2Man ? window.world.p2Man.num : null }));
@@ -85,12 +107,34 @@ try {
   }
   check(moved > 3, "the guest's stick moves his man on the host's computer (his man switches as the ball moves: the middle reading)");
 
+  // a rematch started by the guest: the host ends the match, then the guest presses
+  await host.evaluate(() => { window.world.clock = window.world.halfLen * 2 + 600; window.world.half = 2; });
+  await host.waitForFunction(() => window.world.phase === 'full', null, { timeout: 20000 });
+  // (a moment after the whistle before a press counts, so nobody restarts it by accident)
+  const tFull = await host.evaluate(() => window.world.t);
+  await host.waitForFunction((t0) => window.world.t > t0 + 1.6, tFull, { timeout: 20000 });
+  await guest.waitForTimeout(2000);
+  check(/rematch/i.test((await guest.textContent('.netnote')) ?? ''), 'at full time the guest is told either of them can start the rematch');
+  await guest.keyboard.down('Enter'); await guest.waitForTimeout(300); await guest.keyboard.up('Enter');
+  await host.waitForSelector('.teamsheet.on', { timeout: 8000 }).then(() => check(true, "the guest's button starts the rematch (the host's line-up sheet opens)")).catch(() => check(false, "the guest's button starts the rematch"));
+  await host.click('.teamsheet.on .kickoff').catch(() => {});
+  await host.waitForTimeout(1500);
+
+  // his line drops for a few seconds: his game reconnects by itself, the match comes back
+  await guest.evaluate(() => { for (const pc of window.__pcs ?? []) pc.close(); });
+  await guest.waitForFunction(() => /reconnect/i.test(document.querySelector('.netnote')?.textContent ?? '') || /Reconnecting/.test(document.querySelector('.playchip')?.textContent ?? ''), null, { timeout: 10000 })
+    .then(() => check(true, 'the line cut: his screen says it is reconnecting')).catch(() => check(false, 'the line cut: his screen says it is reconnecting'));
+  const back = await guest.waitForFunction(() => /Rovers/.test(document.querySelector('.playchip')?.textContent ?? ''), null, { timeout: 25000 }).then(() => true).catch(() => false);
+  check(back, 'his game reconnected by itself');
+  await host.waitForTimeout(2500);
+  const [h2, g2] = [await host.evaluate(() => ({ t: window.world.t, p2: !!window.world.p2 })), await guest.evaluate(() => ({ t: window.world.t }))];
+  check(h2.p2 && Math.abs(h2.t - g2.t) < 1.5, `and the match is back on his screen, in step (host ${h2.t.toFixed(1)} s, guest ${g2.t.toFixed(1)} s)`);
   await host.screenshot({ path: `${out}/host.png` });
   await guest.screenshot({ path: `${out}/guest.png` });
 
   // the guest leaves: the host goes on, Rovers back to the computer
   await guest.close();
-  await host.waitForTimeout(6000);
+  await host.waitForTimeout(8000);
   const left = await host.evaluate(() => ({ chip: document.querySelector('.playchip')?.textContent, p2: !!window.world.p2 }));
   check(!left.p2, `after the guest left, the computer plays Rovers again (chip: ${left.chip})`);
   await browser.close();

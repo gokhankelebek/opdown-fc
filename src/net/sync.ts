@@ -6,16 +6,18 @@
 // the pass is for) arrives as "player 14", and the guest's copy points at its own player 14. The
 // guest never simulates: it just keeps an exact copy for its screen to draw from.
 //
-// Maps, Sets and functions are left out (they are only the computer players' private planning).
+// Maps are sent whole whenever anything in them changes (the match stats keep one per player);
+// Sets, WeakMaps and functions are left out (only the computer players' private planning).
 
 type Prim = number | string | boolean | null;
 /** a value on the wire: a primitive, a reference to object n, or a special number */
 type Wire = Prim | { r: number } | { u: 1 } | { n: string };
-/** one object's changes: id, kind (o object, a array), the changed fields, and for arrays the length */
-export type ObjPatch = [id: number, kind: 'o' | 'a', fields: Record<string, Wire>, length?: number];
+/** one object's changes: id, kind (o object, a array, m map), the changed fields (a map: all its
+ *  entries, as "0", "1"... pairs [key, value]), and for arrays the length */
+export type ObjPatch = [id: number, kind: 'o' | 'a' | 'm', fields: Record<string, Wire | [Wire, Wire]>, length?: number];
 export interface Patch { o: ObjPatch[]; live?: number[] }
 
-const skip = (v: unknown) => v instanceof Map || v instanceof Set || v instanceof WeakMap || v instanceof WeakSet || typeof v === 'function';
+const skip = (v: unknown) => v instanceof Set || v instanceof WeakMap || v instanceof WeakSet || typeof v === 'function';
 
 function same(a: Wire | undefined, b: Wire): boolean {
   if (a === b) return true;
@@ -67,6 +69,23 @@ export class SyncHost {
       seen.add(o);
       const id = this.id(o);
       live.push(id);
+      if (o instanceof Map) {
+        // a map goes whole, when any entry changed (keys may be players: references like any other)
+        const found: object[] = [];
+        const entries: Record<string, [Wire, Wire]> = {};
+        let i = 0;
+        for (const [k, v] of o) {
+          const kw = this.enc(k, found), vw = this.enc(v, found);
+          if (kw === undefined || vw === undefined) continue;
+          entries[String(i++)] = [kw, vw];
+        }
+        const sig = JSON.stringify(entries);
+        const prev = this.shadow.get(id) as unknown as { sig?: string } | undefined;
+        if (!prev || prev.sig !== sig) out.push([id, 'm', entries]);
+        this.shadow.set(id, { sig } as unknown as Record<string, Wire>);
+        for (const f of found) if (!seen.has(f)) queue.push(f);
+        continue;
+      }
       const isArr = Array.isArray(o);
       const prev = this.shadow.get(id);
       const fields: Record<string, Wire> = {};
@@ -112,13 +131,13 @@ export class SyncGuest {
 
   constructor(root: object) { this.objs.set(0, root); }
 
-  private obj(id: number, kind: 'o' | 'a') {
+  private obj(id: number, kind: 'o' | 'a' | 'm') {
     let o = this.objs.get(id);
-    if (!o) { o = kind === 'a' ? [] : {}; this.objs.set(id, o); }
+    if (!o) { o = kind === 'a' ? [] : kind === 'm' ? new Map() : {}; this.objs.set(id, o); }
     return o;
   }
 
-  private dec(v: Wire, parent: object, k: string, kinds: Map<number, 'o' | 'a'>): unknown {
+  private dec(v: Wire, parent: object, k: string, kinds: Map<number, 'o' | 'a' | 'm'>): unknown {
     if (v === null || typeof v !== 'object') return v;
     if ('u' in v) return undefined;
     if ('n' in v) return Number(v.n);
@@ -131,7 +150,7 @@ export class SyncGuest {
       const kind = kinds.get(id) ?? 'o';
       // (only the ball and the keepers: anything else may mean something different on each side by now)
       if (this.first && parent === this.objs.get(0) && REUSE.has(k) && here && typeof here === 'object' && !Array.isArray(here) && kind === 'o') o = here as object;
-      else o = kind === 'a' ? [] : {};
+      else o = kind === 'a' ? [] : kind === 'm' ? new Map() : {};
       this.objs.set(id, o);
     }
     return o;
@@ -141,15 +160,21 @@ export class SyncGuest {
   each(fn: (o: object) => void) { for (const o of this.objs.values()) fn(o); }
 
   apply(p: Patch) {
-    const kinds = new Map<number, 'o' | 'a'>();
+    const kinds = new Map<number, 'o' | 'a' | 'm'>();
     for (const [id, kind] of p.o) kinds.set(id, kind);
     // parents before children: the first picture is walked from the world downwards, so the
     // objects already here are found in their places
     const order = this.first ? [...p.o].sort((a, b) => a[0] - b[0]) : p.o;
     for (const [id, kind, fields, length] of order) {
+      if (kind === 'm') {
+        const m = this.obj(id, 'm') as Map<unknown, unknown>;
+        m.clear();
+        for (const pair of Object.values(fields) as [Wire, Wire][]) m.set(this.dec(pair[0], m, '', kinds), this.dec(pair[1], m, '', kinds));
+        continue;
+      }
       const o = this.obj(id, kind) as Record<string, unknown>;
       for (const k of Object.keys(fields)) {
-        const v = this.dec(fields[k], o, k, kinds);
+        const v = this.dec(fields[k] as Wire, o, k, kinds);
         if (v === undefined && !Array.isArray(o)) delete o[k];
         else o[k] = v;
       }

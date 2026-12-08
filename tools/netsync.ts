@@ -36,6 +36,8 @@ console.log(`  ${steps} steps, ${host.goals}-${host.against}, first picture ${(w
 console.log(`  diff ${(diffMs / steps).toFixed(2)} ms a step on the host; whole run ${((performance.now() - t0) / 1000).toFixed(1)} s`);
 check(mismatch === 0, `the guest's copy matched the host's at every step (${mismatch} differences)`);
 check(host.phase === 'full' && guest.phase === 'full', 'both saw the full-time whistle');
+// the match stats (a map per player inside) arrive whole: the full-time screen needs them
+check(guest.stats.byPlayer instanceof Map && guest.stats.byPlayer.size === host.stats.byPlayer.size && guest.stats.players.length === host.stats.players.length, `the guest has the match stats too (${guest.stats.byPlayer?.size} player lines)`);
 check(guest.ball === guestBall && guest.team.includes(guestTeam0) || guest.ball === guestBall, "the guest's own ball object is still the one its screen holds");
 check(bytes / secs < 400 * 1024, 'under 400 KB/s on the wire');
 check(diffMs / steps < 4, 'the diff costs the host under 4 ms a step');

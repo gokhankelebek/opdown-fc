@@ -28,9 +28,20 @@ function receiver(fn: (m: unknown) => void) {
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 /** what the host sends each frame: the changes, the sounds' events, and what the screen is showing */
-export interface HostMsg { p: Patch; ev: string[]; m: { shot: string; introT: number; replay: boolean; look: [string, string] } }
-/** what the guest sends: his stick and button */
-export interface GuestMsg { x: number; y: number; b: boolean }
+export interface HostMsg {
+  p: Patch; ev: string[];
+  m: {
+    shot: string; introT: number; replay: boolean; look: [string, string];
+    /** what the guest is waiting for, if anything ('' = playing) */
+    wait: string;
+    /** the host's clock, now and then: the guest sends it back so the host can time the round trip */
+    ping?: number;
+    /** the round trip as the host last measured it (ms) */
+    rtt: number;
+  };
+}
+/** what the guest sends: his stick and button (and the host's clock sent back) */
+export interface GuestMsg { x: number; y: number; b: boolean; e?: number }
 
 async function makePeer(id?: string): Promise<PeerT> {
   const { Peer } = await import('peerjs');
@@ -39,34 +50,49 @@ async function makePeer(id?: string): Promise<PeerT> {
     const at = new URLSearchParams(location.search).get('peer');
     const opts = at ? { debug: 0, host: at.split(':')[0], port: Number(at.split(':')[1] ?? 9000), path: '/', secure: false } : { debug: 0 };
     const peer = id ? new Peer(id, opts) : new Peer(opts);
-    const t = setTimeout(() => reject(new Error('Could not reach the matchmaking server')), 15000);
+    const t = setTimeout(() => reject(new Error('Could not reach the matchmaking server: check the internet connection')), 15000);
     peer.on('open', () => { clearTimeout(t); resolve(peer); });
     peer.on('error', (e) => { clearTimeout(t); reject(e); });
   });
 }
 
+/** the link that joins a match straight away (the code in it) */
+export function joinLink(code: string) {
+  const q = new URLSearchParams(location.search);
+  q.delete('join');
+  q.set('join', code);
+  return `${location.origin}${location.pathname}?${q.toString()}`;
+}
+
 export class OnlineHost {
   code = '';
+  /** the round trip to the guest and back (ms, smoothed) */
+  rtt = 0;
   private peer: PeerT | null = null;
   private conn: DataConnection | null = null;
   private latest: GuestMsg = { x: 0, y: 0, b: false };
   private pressed = false;
-  /** when we last heard from the guest (he sends 60 times a second: quiet for 4 s, he's gone) */
+  /** when we last heard from the guest (he sends 60 times a second) */
   private heard = 0;
+  private pingAt = 0;
   /** a guest has just arrived (or come back): send him everything */
   onJoin: () => void = () => {};
   onStatus: (text: string, connected: boolean) => void = () => {};
+  get link() { return joinLink(this.code); }
   get connected() {
-    if (this.conn?.open && this.heard && performance.now() - this.heard > 4000) this.drop(this.conn);
+    // (quiet for 6 s: he's gone. A short blip on his Wi-Fi is ridden out)
+    if (this.conn?.open && this.heard && performance.now() - this.heard > 6000) this.drop(this.conn);
     return !!this.conn?.open;
   }
+  /** connected, but nothing from him for a second or more: his line is struggling */
+  get shaky() { return this.connected && performance.now() - this.heard > 1000; }
 
   private drop(c: DataConnection) {
     if (this.conn !== c) return;
-    this.conn = null; this.heard = 0;
+    this.conn = null; this.heard = 0; this.rtt = 0;
     this.latest = { x: 0, y: 0, b: false };
     try { c.close(); } catch { /* already gone */ }
-    this.onStatus(`Player 2 left · code ${this.code}`, false);
+    this.onStatus(`Player 2 dropped out. He can rejoin with code ${this.code} (his game tries again by itself)`, false);
   }
 
   async start() {
@@ -77,12 +103,16 @@ export class OnlineHost {
       }
     }
     this.peer!.on('connection', (c) => {
-      if (this.conn?.open) { c.on('open', () => { sendText(c, { full: true }); setTimeout(() => c.close(), 500); }); return; }
+      // one guest at a time; but one that's gone quiet (he's reconnecting) gives up his place
+      if (this.conn?.open && performance.now() - this.heard < 1500) { c.on('open', () => { sendText(c, { full: true }); setTimeout(() => c.close(), 500); }); return; }
+      if (this.conn) { const old = this.conn; this.conn = null; try { old.close(); } catch { /* gone */ } }
       this.conn = c;
-      c.on('open', () => { this.heard = performance.now(); this.onStatus('Connected: player 2 is Rovers', true); this.onJoin(); });
+      c.on('open', () => { this.heard = performance.now(); this.onStatus('Player 2 is in: he plays Rovers', true); this.onJoin(); });
       c.on('data', receiver((d) => {
         const m = d as GuestMsg;
-        this.heard = performance.now();
+        const now = performance.now();
+        this.heard = now;
+        if (m.e) { const r = now - m.e; this.rtt = this.rtt ? this.rtt * 0.7 + r * 0.3 : r; }
         this.latest = m;
         if (m.b) this.pressed = true;
       }));
@@ -106,33 +136,93 @@ export class OnlineHost {
     const dc = (this.conn as unknown as { dataChannel?: RTCDataChannel })?.dataChannel;
     return this.connected && (!dc || dc.bufferedAmount < 512 * 1024);
   }
-  send(m: HostMsg) { if (this.connected) sendText(this.conn!, m); }
+  send(m: HostMsg) {
+    if (!this.connected) return;
+    const now = performance.now();
+    if (now - this.pingAt > 500) { this.pingAt = now; m.m.ping = now; }
+    m.m.rtt = Math.round(this.rtt);
+    sendText(this.conn!, m);
+  }
   stop() { this.conn?.close(); this.peer?.destroy(); this.conn = null; this.peer = null; }
 }
 
 export class OnlineGuest {
+  code = '';
+  /** the round trip (ms), as the host measured it */
+  rtt = 0;
   private peer: PeerT | null = null;
   private conn: DataConnection | null = null;
+  private stopped = false;
+  private echo = 0;
+  /** we lost the host and are trying again */
+  reconnecting = false;
   readonly inbox: HostMsg[] = [];
+  /** came back after a drop: the next picture from the host is everything again */
+  onBack: () => void = () => {};
   onStatus: (text: string, connected: boolean) => void = () => {};
   get connected() { return !!this.conn?.open; }
 
-  async join(code: string) {
-    code = code.trim().toUpperCase();
-    this.peer = await makePeer();
-    await new Promise<void>((resolve, reject) => {
-      const c = this.peer!.connect(PREFIX + code, { reliable: true, serialization: 'raw' });
-      const t = setTimeout(() => reject(new Error(`No match found with code ${code}`)), 15000);
-      this.peer!.on('error', (e) => { clearTimeout(t); reject((e as { type?: string }).type === 'peer-unavailable' ? new Error(`No match found with code ${code}`) : e); });
-      c.on('open', () => { clearTimeout(t); this.conn = c; this.onStatus(`Connected · you are Rovers (code ${code})`, true); resolve(); });
+  private connect(): Promise<void> {
+    const code = this.code;
+    return new Promise<void>((resolve, reject) => {
+      const peer = this.peer!;
+      const c = peer.connect(PREFIX + code, { reliable: true, serialization: 'raw' });
+      const t = setTimeout(() => { off(); reject(new Error(`No match found with code ${code}. Check the code, and that the host's game is still open`)); }, 12000);
+      const onErr = (e: unknown) => {
+        clearTimeout(t); off();
+        reject((e as { type?: string }).type === 'peer-unavailable' ? new Error(`No match found with code ${code}. Check the code, and that the host's game is still open`) : e);
+      };
+      const off = () => peer.off('error', onErr);
+      peer.on('error', onErr);
+      c.on('open', () => { clearTimeout(t); off(); this.conn = c; resolve(); });
       c.on('data', receiver((d) => {
-        if ((d as { full?: boolean }).full) { this.onStatus('That match already has two players', false); return; }
-        this.inbox.push(d as HostMsg);
+        if ((d as { full?: boolean }).full) { this.stopped = true; this.onStatus('That match already has two players', false); return; }
+        const m = d as HostMsg;
+        if (m.m?.ping) this.echo = m.m.ping;
+        if (m.m) this.rtt = m.m.rtt;
+        this.inbox.push(m);
       }));
-      c.on('close', () => { this.conn = null; this.onStatus('The host has left the match', false); });
+      c.on('close', () => { if (this.conn === c) { this.conn = null; void this.retry(); } });
+      c.on('error', () => {});
     });
   }
 
-  send(m: GuestMsg) { if (this.connected) sendText(this.conn!, m); }
-  stop() { this.conn?.close(); this.peer?.destroy(); this.conn = null; this.peer = null; }
+  async join(code: string) {
+    this.code = code.trim().toUpperCase();
+    this.stopped = false;
+    this.peer = await makePeer();
+    this.peer.on('disconnected', () => { if (!this.stopped) this.peer?.reconnect(); });
+    await this.connect();
+    this.onStatus(`Connected · you are Rovers (code ${this.code})`, true);
+  }
+
+  /** the line dropped: try again every couple of seconds for a minute and a half */
+  private async retry() {
+    if (this.stopped || this.reconnecting) return;
+    this.reconnecting = true;
+    const until = performance.now() + 90000;
+    while (!this.stopped && performance.now() < until) {
+      this.onStatus('Lost the host: reconnecting…', false);
+      await new Promise((r) => setTimeout(r, 2000));
+      if (this.stopped) break;
+      try {
+        if (this.peer?.disconnected) this.peer.reconnect();
+        await this.connect();
+        this.reconnecting = false;
+        this.inbox.length = 0;
+        this.onBack();
+        this.onStatus(`Back in · you are Rovers (code ${this.code})`, true);
+        return;
+      } catch { /* not yet */ }
+    }
+    this.reconnecting = false;
+    if (!this.stopped) this.onStatus('The host has gone: the match is over', false);
+  }
+
+  send(m: GuestMsg) {
+    if (!this.connected) return;
+    if (this.echo) { m.e = this.echo; this.echo = 0; }
+    sendText(this.conn!, m);
+  }
+  stop() { this.stopped = true; this.conn?.close(); this.peer?.destroy(); this.conn = null; this.peer = null; }
 }

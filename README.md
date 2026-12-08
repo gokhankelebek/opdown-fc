@@ -154,9 +154,20 @@ The 👥 chip (top right) picks who's playing:
 - **2 players · this computer**: player 1 is TFC on `WASD` + `Space` (`Q` keeper), player 2 is Rovers on the
   `arrows` + `Enter` (or right `Shift`). Gamepads: with two plugged in, one each; with one, it's player 2's
   (player 1 stays on the keyboard). Either button starts the rematch at full time.
-- **Online · host a match**: you are TFC and get a 4-letter code. Play on until the other player joins.
-- **Online · join**: type the code. You are Rovers. The host's computer plays the match; yours sends your
-  stick and button and draws the host's match (score, clock, replays, weather all follow the host's).
+- **Online · host a match** (title screen → Players, or the 👥 chip): you are TFC and get a 4-letter code and a
+  **join link** (Copy link). Send the link to the other player.
+- **Online · join**: open the link (straight in, nothing to type), or type the code. You are Rovers. The host's
+  computer plays the match; yours sends your stick and button and draws the host's match (score, clock, replays,
+  weather, the full-time stats all follow the host's).
+- **Lobby**: the host waits on the title screen; it says when player 2 is in, and the guest's screen says
+  *Waiting for the host to start the match*, then *The host is picking his team*. The host picks **Quick match** and
+  you kick off together. (If someone joins mid-match, he joins that match.)
+- **Rematch**: at full time either player's button starts it (the guest's screen says so).
+- **Dropped line**: if the guest's Wi-Fi drops, his game says *reconnecting* and tries again by itself every two
+  seconds for a minute and a half; the host keeps his place (the computer plays Rovers meanwhile) and sends him the
+  whole match again when he's back. Quiet for 6 seconds counts as gone.
+- **Line speed**: the 👥 chip shows the round trip in ms on both computers (⚠ on the host's if nothing has come from
+  the guest for a second).
 
 Player 2 is always on the Rovers man with the ball, the man a pass is for, or the man nearest it (a light blue
 ring; white while he winds up a shot). With the ball: tap to pass to the team-mate most in line with your stick
@@ -166,12 +177,13 @@ keeper, their set pieces and throw-ins, and their substitutions.
 
 How online works: a direct browser-to-browser link (WebRTC) set up through PeerJS's free matchmaking server, so
 there's no game server to run. The host's world is mirrored to the guest step by step: only the fields that
-changed are sent (about 190 KB/s), as text in 5,000-character pieces (`src/net/sync.ts`, `src/net/online.ts`).
+changed are sent (about 230 KB/s; maps such as the match stats go whole when they change), as text in 5,000-character pieces (`src/net/sync.ts`, `src/net/online.ts`).
 If the guest goes quiet for 4 seconds the host's Rovers go back to the computer. A very strict network (some
 school or office Wi-Fi) can block the link: then try a home connection or a phone hotspot.
 
 Tests: `npm run twoplayer` (player 2's control in the sim), `npm run netsync` (a whole match mirrored and compared
-at every step), `node tools/online.mjs` (two headless browsers linked through a local PeerJS server; needs
+at every step), `node tools/online.mjs` (two headless browsers: hosting from the title screen, joining from the link, the lobby,
+a rematch started by the guest, a cut line and the reconnect; linked through a local PeerJS server; needs
 `npm i peer` in `/tmp/peersrv`).
 
 ## Cameras (1–6, V, zoom, tilt, turn)
