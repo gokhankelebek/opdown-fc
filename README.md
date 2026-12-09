@@ -689,6 +689,23 @@ When the final whistle goes, a stats screen opens; **Space** / **KICK** (or its 
 
 xG uses a simple angle-and-distance model: about 0.6 from the six-yard box, 0.15–0.2 from the penalty spot, under 0.1 from the edge of the box; headers count about 60%, penalties 0.76. The stats only watch the match, so they never change how it plays. `npm run stats` plays 8 matches and checks the sheet adds up (goals, shots, passes, possession, scorers, ratings, every shot has a result).
 
+## Animation fixes (`npm run anims`, `node lab/shoot.mjs run kick windup`)
+
+- **Arms stuck in the air.** Two timers never ran out: a Rovers man's volley, header and touch
+  (he kept the volley pose, leg and both arms up, for the rest of the match: up to 87 s in a test),
+  and anyone's throw-in follow-through once play restarted (arms frozen above the head). Both now
+  count down in open play like every other animation. `npm run anims` checks that no animation
+  is left frozen part-way.
+- **The kick meets the ball.** The ball leaves the moment the kick starts, but the leg used to
+  wind up first and strike a seventh of a second later. Now the strike comes at once, from the
+  drawn-back leg, then the follow-through. While you hold the button with the ball at your feet,
+  your man draws his kicking leg back (more the longer you hold), so the release looks like a strike.
+- **Running arms.** They swing from the shoulder against the legs: the forward arm bent at about
+  a right angle, the back arm opening out behind the hip. Before, both forearms stayed held out in
+  front, which looked like arms raised from above.
+- `lab/poselab.html` (with `node lab/shoot.mjs <set>`): a row of players in one pose sequence,
+  seen from the side (run, jog, kick, windup), for checking the animation.
+
 ## Online: an unsteady line (`npm run netsmooth`, `npm run netsync`)
 
 - **Less on the wire.** The host sends about 30 pictures a second (not 60), each with only what

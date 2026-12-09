@@ -286,6 +286,8 @@ export interface AnimInput {
   phase: number;
   /** 1 at the start of a kick → 0 at the end */
   kick: number;
+  /** winding up a kick: how long the button's been held (0..1) */
+  windup?: number;
   /** 1 at the start of a dribble touch → 0 */
   touch: number;
   /** 1 at the start of a volley → 0 */
@@ -353,10 +355,12 @@ export class PlayerAnimator {
     let hipR = s * 0.85 * A;
     let kneeL = A * (0.15 + 1.05 * Math.max(0, c));
     let kneeR = A * (0.15 + 1.05 * Math.max(0, -c));
-    let shL = s * 0.65 * A;
-    let shR = -s * 0.65 * A;
-    let elL = -(0.25 + 1.05 * A);
-    let elR = -(0.25 + 1.05 * A);
+    // arms swing from the shoulder opposite the legs: the forward arm bent to about a right angle,
+    // hand at chest height; the back arm opening out, hand behind the hip (not both held out in front)
+    let shL = s * 0.9 * A + 0.1 * A;
+    let shR = -s * 0.9 * A + 0.1 * A;
+    let elL = -(0.2 + A * (0.6 + 0.75 * Math.max(0, -s)));
+    let elR = -(0.2 + A * (0.6 + 0.75 * Math.max(0, s)));
     let shLz = -0.08 - 0.05 * (1 - A);
     let shRz = 0.08 + 0.05 * (1 - A);
     let bodyY = PELVIS - 0.035 * A + 0.05 * A * Math.abs(c);
@@ -376,19 +380,31 @@ export class PlayerAnimator {
       else { hipR -= 0.45 * k; kneeR *= 1 - 0.6 * k; }
     }
 
-    // ---- kick: wind-up, strike, follow-through ----
+    // ---- winding up: the kicking leg drawn back while the button is held (your man only) ----
+    if (a.windup && a.windup > 0 && !(a.kick > 0)) {
+      const w = smooth(Math.min(1, a.windup * 2.5));
+      hipR = lerp(hipR, 0.55 + 0.25 * a.windup, w); kneeR = lerp(kneeR, 1.35 + 0.3 * a.windup, w);
+      hipL = lerp(hipL, -0.12, w); kneeL = lerp(kneeL, 0.4, w);
+      shLz = lerp(shLz, -0.75, w); shRz = lerp(shRz, 0.45, w);
+      shL = lerp(shL, -0.35, w); shR = lerp(shR, 0.35, w);
+      lean = lerp(lean, -0.1, w);
+    }
+
+    // ---- kick: the ball leaves as it starts, so the foot meets it at once: a fast strike from the
+    //      drawn-back leg (or the wind-up if the button was held), then the follow-through ----
     if (a.kick > 0) {
       const t = 1 - a.kick;
       let h: number, kn: number;
-      if (t < 0.35) { const u = smooth(t / 0.35); h = lerp(0, 0.75, u); kn = lerp(0.3, 1.7, u); }
-      else if (t < 0.55) { const u = smooth((t - 0.35) / 0.2); h = lerp(0.75, -1.2, u); kn = lerp(1.7, 0.05, u); }
-      else { const u = smooth((t - 0.55) / 0.45); h = lerp(-1.2, -0.2, u); kn = lerp(0.05, 0.3, u); }
-      const w = Math.min(1, a.kick * 6, (1 - a.kick) * 10 + 0.3);
+      if (t < 0.14) { const u = smooth(t / 0.14); h = lerp(0.6, -0.95, u); kn = lerp(1.4, 0.1, u); }
+      else if (t < 0.45) { const u = smooth((t - 0.14) / 0.31); h = lerp(-0.95, -1.25, u); kn = lerp(0.1, 0.05, u); }
+      else { const u = smooth((t - 0.45) / 0.55); h = lerp(-1.25, -0.2, u); kn = lerp(0.05, 0.3, u); }
+      // (in straight away: the strike can't wait for a blend)
+      const w = Math.min(1, a.kick * 6);
       hipR = lerp(hipR, h, w); kneeR = lerp(kneeR, kn, w);
       hipL = lerp(hipL, -0.15, w); kneeL = lerp(kneeL, 0.45, w); // planted leg, bent
       shLz = lerp(shLz, -0.9, w); shRz = lerp(shRz, 0.5, w); // arms out for balance
       shL = lerp(shL, -0.3, w); shR = lerp(shR, 0.4, w);
-      lean = lerp(lean, t < 0.55 ? -0.12 : 0.1, w);
+      lean = lerp(lean, t < 0.45 ? -0.12 : 0.1, w);
       bodyY -= 0.05 * w;
     }
 

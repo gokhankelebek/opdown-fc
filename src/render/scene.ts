@@ -25,6 +25,8 @@ const PLAYER_SCALE = 1.15;
 const TRAIL_MAX = 70;
 const clampN = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
+const len2 = (x: number, y: number) => Math.hypot(x, y);
+
 export const KITS = {
   home: { shirt: 0x2f6fd8, shorts: 0xf4f4f4, socks: 0x2f6fd8, skin: 0xc98f62, hair: 0x2b1a10, number: 9, numberColor: '#ffffff' },
   away: { shirt: 0xf08a24, shorts: 0x1d2229, socks: 0xf08a24, skin: 0xc98f62, hair: 0x2b1a10, number: 4, numberColor: '#1d2229' },
@@ -755,6 +757,8 @@ export class GameScene {
         speed: Math.hypot(pl.vx, pl.vy),
         phase: pl.runPhase,
         kick: Math.max(0, pl.kickAnim / 0.28),
+        // (your man drawing his leg back while you hold the button with the ball at his feet)
+        windup: pl === p && w.charging && !pl.throwHold && !w.gkActive && len2(w.ball.x - pl.x, w.ball.y - pl.y) < 2.2 ? Math.min(1, w.charge / tuning.maxHold) : 0,
         touch: Math.max(0, pl.touchAnim / 0.18),
         volley: Math.max(0, pl.volleyAnim / 0.3),
         header: Math.max(0, pl.headerAnim / 0.35),

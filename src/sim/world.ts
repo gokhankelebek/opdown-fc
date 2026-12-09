@@ -1294,6 +1294,7 @@ function stepTeammates(w: World) {
     if (t.touchAnim > 0) t.touchAnim -= DT;
     if (t.volleyAnim > 0) t.volleyAnim -= DT;
     if (t.headerAnim > 0) t.headerAnim -= DT;
+    if (t.throwAnim > 0) t.throwAnim -= DT;
     // face where you're running, or the ball when standing
     let fx = sp > 1 ? t.vx : b.x - t.x, fy = sp > 1 ? t.vy : b.y - t.y;
     const fl = len(fx, fy) || 1; fx /= fl; fy /= fl;
@@ -1786,6 +1787,8 @@ function stepInner(w: World, rawInput: InputState) {
   if (p.touchAnim > 0) p.touchAnim -= DT;
   if (p.volleyAnim > 0) p.volleyAnim -= DT;
   if (p.headerAnim > 0) p.headerAnim -= DT;
+  // (a throw-in's follow-through runs out in open play too: it used to stay frozen half-way, arms in the air)
+  if (p.throwAnim > 0) p.throwAnim -= DT;
 
   // ---------- possession / button ----------
   const distToBall = len(b.x - p.x, b.y - p.y);
@@ -2673,6 +2676,12 @@ function stepOpponents(w: World) {
     if (d.stunT > 0) d.stunT -= DT;
     if (d.slideAnim > 0) d.slideAnim -= DT;
     if (d.kickAnim > 0) d.kickAnim -= DT;
+    // (every one of their animations runs out too: a volley, a header or a touch held for ever
+    //  left a Rovers man running about with his leg and arms in the air)
+    if (d.touchAnim > 0) d.touchAnim -= DT;
+    if (d.volleyAnim > 0) d.volleyAnim -= DT;
+    if (d.headerAnim > 0) d.headerAnim -= DT;
+    if (d.throwAnim > 0) d.throwAnim -= DT;
     if (d.touchAnim > 0) d.touchAnim -= DT;
   }
 

@@ -56,7 +56,8 @@
     "steer": "tsx tools/steer.ts",
     "cup": "tsx tools/cup.ts",
     "clubs": "tsx tools/clubs.ts",
-    "netsmooth": "tsx tools/netsmooth.ts"
+    "netsmooth": "tsx tools/netsmooth.ts",
+    "anims": "tsx tools/anims.ts"
   },
   "dependencies": {
     "lil-gui": "^0.20.0",
