@@ -189,6 +189,44 @@ export class GameScene {
   private camCur = { dist: 31.6, el: 71.6, yaw: 0 };
   /** which way the camera faces, in radians round from behind your goal: the stick turns with it */
   get camYaw() { return (this.camCur.yaw * Math.PI) / 180; }
+  /** the set-piece camera (behind the taker, or behind your goal for their penalty) is on */
+  setPieceCam = true;
+  /** where the set-piece camera is looking, how far its blend has got (0 off, 1 on), and the yaw it's
+   *  turning to (the stick follows that straight away, so aiming doesn't swing while it turns) */
+  private spLook = new THREE.Vector3();
+  private spMix = 0;
+  private spYaw: number | null = null;
+  private spHold = 0;
+  private spLast: { yaw: number; dist: number; el: number; x: number; z: number } | null = null;
+  /** which way the stick turns: the camera's, or the set-piece camera's as soon as it's chosen */
+  get stickYaw() { return this.spYaw !== null ? (this.spYaw * Math.PI) / 180 : this.camYaw; }
+  /** the set-piece camera for this moment, or null: your penalty, their penalty, your free kick at goal */
+  private setPieceShot(w: World, frameDt: number) {
+    const sp = w.setPiece;
+    let want: { yaw: number; dist: number; el: number; x: number; z: number } | null = null;
+    if (this.setPieceCam && sp && w.match !== undefined) {
+      if (sp.kind === 'penalty' && sp.team === 'us') {
+        // behind the taker, low, looking at the goal (the target and the keeper in the middle of the picture)
+        want = { yaw: 0, dist: 15.5, el: 15, x: w.penAim.x * 0.25, z: -(HALF_L - 3) };
+      } else if (sp.kind === 'penalty' && sp.team === 'them' && w.homeKeeper) {
+        // behind your goal, through the net, looking out at the taker
+        want = { yaw: 0, dist: 15, el: 17, x: 0, z: -(-HALF_L + 7) };
+      } else if (sp.kind === 'free' && sp.team === 'us' && (w.fkType === 'curl' || w.fkType === 'driven')) {
+        // behind the ball, on the line to the middle of the goal; the wall and the goal in front
+        const gx = -sp.x, gy = HALF_L - sp.y, l = Math.hypot(gx, gy) || 1;
+        const lx = sp.x + gx * 0.42, ly = sp.y + gy * 0.42;
+        want = { yaw: (Math.atan2(-gx, gy) * 180) / Math.PI, dist: l * 0.42 + 10, el: 16, x: lx, z: -ly };
+      }
+    }
+    if (want) { this.spLast = want; this.spHold = 1.6; }
+    else if (this.spHold > 0) {
+      // it's been struck: stay for the flight (unless play's moved on to something else)
+      this.spHold -= frameDt;
+      if (!w.ball.struck || w.setPiece || w.throwIn) this.spHold = 0;
+    }
+    this.spYaw = want ? want.yaw : null;
+    return want ?? (this.spHold > 0 ? this.spLast : null);
+  }
   /** set by the game for a replay or the match intro */
   shot: 'live' | 'replay' | 'intro' = 'live';
   introT = 0;
@@ -1041,9 +1079,13 @@ export class GameScene {
       // point it follows; it eases between settings so a change glides rather than cuts
       this.started = false;
       const P = CAM_PRESETS[this.camMode];
-      const wantDist = P.dist * this.camAdj.zoom * (portrait ? 1.15 : 1) * this.zoom;
-      const wantEl = clampN(P.el + this.camAdj.tilt, 6, 89);
-      const wantYaw = P.yaw + this.camAdj.turn + (this.camFlip ? 180 : 0);
+      let wantDist = P.dist * this.camAdj.zoom * (portrait ? 1.15 : 1) * this.zoom;
+      let wantEl = clampN(P.el + this.camAdj.tilt, 6, 89);
+      let wantYaw = P.yaw + this.camAdj.turn + (this.camFlip ? 180 : 0);
+      // a penalty or a free kick at goal: the camera goes behind the taker (like television), then back
+      const sc = this.setPieceShot(w, frameDt);
+      if (sc) { wantDist = sc.dist * (portrait ? 1.25 : 1); wantEl = sc.el; wantYaw = sc.yaw; this.spLook.set(sc.x, 0, sc.z); }
+      this.spMix += ((sc ? 1 : 0) - this.spMix) * (1 - Math.exp(-4 * frameDt));
       const ease = 1 - Math.exp(-5 * frameDt);
       const c = this.camCur;
       c.dist += (wantDist - c.dist) * ease;
@@ -1058,8 +1100,10 @@ export class GameScene {
         const pp = this.controlledModel.root.position;
         tx = pp.x; tz = pp.z + (this.camFlip ? 6 : -6);
       }
+      if (this.spMix > 0.001) { tx += (this.spLook.x - tx) * this.spMix; tz += (this.spLook.z - tz) * this.spMix; }
       const el = (c.el * Math.PI) / 180, yw = (c.yaw * Math.PI) / 180;
-      if (this.camMode === 'broadcast') {
+      // (the broadcast camera cuts to the set-piece camera and back, as the director would)
+      if (this.camMode === 'broadcast' && !sc && this.spMix < 0.5) {
         // the broadcast camera: fixed on the gantry, high in the main stand on the halfway line, a
         // long lens turning and zooming with the play (about 44 m of pitch across the picture),
         // so the pitch is foreshortened and the players small, as on television

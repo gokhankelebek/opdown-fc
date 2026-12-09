@@ -133,6 +133,7 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { hud.stats.manual = false; hud.toggleHelp(false); if (hud.team.open) hud.team.toggle(world, false); skipShow(); }
   if (e.key === 'v' || e.key === 'V') nextCam();
   if (e.key === 'b' || e.key === 'B') flipCam();
+  if (e.key === 'y' || e.key === 'Y') toggleSetPieceCam();
   if (e.key === 'h' || e.key === 'H' || e.key === '?') hud.toggleHelp();
   if ((e.key === 'c' || e.key === 'C') && world.match) toggleCpu();
   // L: match length 5 / 8 / 12 minutes (remembered)
@@ -191,6 +192,13 @@ function flipCam(on = !scene.camFlip) {
   saveCam(); camNote();
 }
 hud.onFlipTap = () => flipCam();
+/** Y: the set-piece camera (behind the taker at a penalty or a free kick at goal) on or off. Remembered. */
+function toggleSetPieceCam(on = !scene.setPieceCam) {
+  scene.setPieceCam = on;
+  try { localStorage.setItem('tfc.spCam', on ? '' : 'off'); } catch { /* private mode */ }
+  hud.camNote(`🎬 set-piece camera ${on ? 'on' : 'off'}`);
+}
+try { if (localStorage.getItem('tfc.spCam') === 'off') scene.setPieceCam = false; } catch { /* private mode */ }
 try { if (localStorage.getItem('tfc.camFlip') === '1') { scene.camFlip = true; hud.setFlip(true); } } catch { /* private mode */ }
 try {
   const m = localStorage.getItem('tfc.cam') as CamPreset | null;
@@ -359,9 +367,9 @@ function frameInner(now: number) {
     // the game waits while you look at the stats mid-match
     if ((hud.stats.manual && world.phase !== 'full') || hud.team.open || mainMenu.open || cupView.open) { world.prevButton = inp.button; acc -= DT; continue; }
     // the TV camera looks at the pitch side-on: your stick turns with it
-    const yaw = scene.photoMode === 0 && !cpu ? scene.camYaw : 0;
+    const yaw = scene.photoMode === 0 && !cpu ? scene.stickYaw : 0;
     const moved = turnStick(inp, yaw);
-    const p2 = p2raw && mode === 'local' ? turnStick(p2raw, scene.photoMode === 0 ? scene.camYaw : 0) : p2raw;
+    const p2 = p2raw && mode === 'local' ? turnStick(p2raw, scene.photoMode === 0 ? scene.stickYaw : 0) : p2raw;
     const goalsBefore = world.goals, againstBefore = world.against;
     step(world, moved, p2);
     acc -= DT;
@@ -625,7 +633,7 @@ setInterval(() => {
 let guestLook = '';
 const playout = new Playout(), coast = new Coast();
 function guestFrame(dt: number) {
-  const i = turnStick(input.read(), scene.photoMode === 0 ? scene.camYaw : 0);
+  const i = turnStick(input.read(), scene.photoMode === 0 ? scene.stickYaw : 0);
   guestNet!.send({ x: i.x, y: i.y, b: i.button });
   const events: string[] = [];
   const goalsBefore = world.goals, againstBefore = world.against;

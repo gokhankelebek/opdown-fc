@@ -759,6 +759,21 @@ the seven cup clubs (with their strength in stars) or **Surprise me**. **TACTICS
 play: **Their usual** (each club's own system), one of the four systems, or a surprise. The card
 on the right shows who and how; their kit and colours are used in the match.
 
+## The set-piece camera (`node tools/spcam.mjs`)
+
+- **Your penalty:** the camera cuts to behind the taker, low, looking at the goal, with the
+  target, the keeper and the goal in the middle of the picture.
+- **Their penalty:** it goes behind your goal, looking out through the net at the taker.
+- **Your free kick at goal** (curl or driven): it goes behind the ball on the line to the goal,
+  with the wall, the dotted line and the goal in front of you.
+- It stays for the ball's flight, about a second and a half, then eases back to your camera. From
+  the broadcast camera it cuts, as a TV director would.
+- **The stick follows it** the moment it's chosen, whatever camera you play with. Up raises the
+  penalty target and left/right moves it across, even with the side-on broadcast camera. At their
+  penalty, left on the stick is a dive to the left of the picture, which is also how the hint
+  names the taker's favourite side.
+- **Y** turns it on or off, and the game remembers your choice (it's in the help screen too).
+
 ## Tidy-up (December)
 
 - **Rovers no longer stand on top of each other.** Two markers picking up two of your attackers
