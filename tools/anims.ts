@@ -40,4 +40,13 @@ for (const k of KEYS) {
   for (let i = 0; i < 40; i++) step(w, { x: 0, y: 0, button: false });
   check(us.throwAnim <= 0 && them.throwAnim <= 0 && w.player.throwAnim <= 0, `after a throw-in, the arms come down in open play (left: ${Math.max(us.throwAnim, them.throwAnim, w.player.throwAnim).toFixed(2)} s)`);
 }
+// a slide tackle in open play (yours, a teammate's, theirs): back on his feet within the slide's time
+{
+  const w = createWorld({ match: true }) as World; w.setPiece = null; w.throwIn = null;
+  const mate = w.team.find((t) => t !== w.player)!, them = w.opp[3];
+  w.player.slideAnim = 0.55; mate.slideAnim = 0.55; them.slideAnim = 0.55;
+  for (let i = 0; i < 40; i++) step(w, { x: 0, y: 1, button: false });
+  const left = Math.max(w.player.slideAnim, mate.slideAnim, them.slideAnim);
+  check(left <= 0, `after a slide tackle, everyone gets up in open play (left: ${left.toFixed(2)} s)`);
+}
 process.exit(bad ? 1 : 0);

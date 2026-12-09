@@ -1295,6 +1295,7 @@ function stepTeammates(w: World) {
     if (t.volleyAnim > 0) t.volleyAnim -= DT;
     if (t.headerAnim > 0) t.headerAnim -= DT;
     if (t.throwAnim > 0) t.throwAnim -= DT;
+    if (t.slideAnim > 0) t.slideAnim -= DT;
     // face where you're running, or the ball when standing
     let fx = sp > 1 ? t.vx : b.x - t.x, fy = sp > 1 ? t.vy : b.y - t.y;
     const fl = len(fx, fy) || 1; fx /= fl; fy /= fl;
@@ -1789,6 +1790,8 @@ function stepInner(w: World, rawInput: InputState) {
   if (p.headerAnim > 0) p.headerAnim -= DT;
   // (a throw-in's follow-through runs out in open play too: it used to stay frozen half-way, arms in the air)
   if (p.throwAnim > 0) p.throwAnim -= DT;
+  // (and your slide tackle: it used to last until the next stoppage, your man sliding about on his knees)
+  if (p.slideAnim > 0) p.slideAnim -= DT;
 
   // ---------- possession / button ----------
   const distToBall = len(b.x - p.x, b.y - p.y);

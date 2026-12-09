@@ -694,7 +694,9 @@ xG uses a simple angle-and-distance model: about 0.6 from the six-yard box, 0.15
 - **Arms stuck in the air.** Two timers never ran out: a Rovers man's volley, header and touch
   (he kept the volley pose, leg and both arms up, for the rest of the match: up to 87 s in a test),
   and anyone's throw-in follow-through once play restarted (arms frozen above the head). Both now
-  count down in open play like every other animation. `npm run anims` checks that no animation
+  count down in open play like every other animation. So does your own team's slide tackle: it
+  lasted until the next stoppage, your man moving about on his knees (and, while he was "still
+  sliding", control never switched off him when they had the ball). `npm run anims` checks that no animation
   is left frozen part-way.
 - **The kick meets the ball.** The ball leaves the moment the kick starts, but the leg used to
   wind up first and strike a seventh of a second later. Now the strike comes at once, from the
