@@ -56,6 +56,23 @@ export class Input {
    * with one, it's player 2's (player 1 on the keyboard).
    */
   versus = false;
+  /** when each key went down; which held keys a read has seen; quick taps a read hasn't (seconds held) */
+  private downAt = new Map<string, number>();
+  private seen = new Set<string>();
+  private taps = new Map<string, number>();
+  /** the direction keys as a read sees them: those held, plus any tapped since the last read
+   *  (on a slow machine a quick tap can start and end between two frames); and how long the
+   *  shortest such tap lasted */
+  private dirKeys(names: string[]): { k: Set<string>; tap?: number } {
+    const k = new Set<string>();
+    let tap: number | undefined;
+    for (const n of names) {
+      if (this.keys.has(n)) { k.add(n); this.seen.add(n); }
+      const t = this.taps.get(n);
+      if (t !== undefined) { if (!this.keys.has(n)) { k.add(n); tap = Math.min(tap ?? 1, t); } this.taps.delete(n); }
+    }
+    return { k, tap };
+  }
   private p2Latched = false;
   private p2WasDown = false;
   private touchStick = { active: false, id: -1, ox: 0, oy: 0, x: 0, y: 0 };
@@ -87,11 +104,19 @@ export class Input {
     addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
       if (this.versus && (e.code === 'Enter' || e.code === 'ShiftRight' || e.code === 'NumpadEnter')) e.preventDefault();
-      this.keys.add(e.key.toLowerCase());
+      const key = e.key.toLowerCase();
+      if (!this.keys.has(key)) { this.downAt.set(key, performance.now()); this.seen.delete(key); }
+      this.keys.add(key);
       this.codes.add(e.code);
     });
-    addEventListener('keyup', (e) => { this.keys.delete(e.key.toLowerCase()); this.codes.delete(e.code); });
-    addEventListener('blur', () => { this.keys.clear(); this.codes.clear(); });
+    addEventListener('keyup', (e) => {
+      const key = e.key.toLowerCase();
+      // a tap that came and went between two frames: it still counts, for as long as it was held
+      const t0 = this.downAt.get(key);
+      if (t0 !== undefined && !this.seen.has(key)) this.taps.set(key, Math.max(0.005, (performance.now() - t0) / 1000));
+      this.keys.delete(key); this.codes.delete(e.code);
+    });
+    addEventListener('blur', () => { this.keys.clear(); this.codes.clear(); this.taps.clear(); });
 
     const opts = { passive: false } as const;
     addEventListener('touchstart', (e) => this.onTouch(e, 'start'), opts);
@@ -161,12 +186,12 @@ export class Input {
   /** player 2 (two players on one computer): the arrows + Enter / right Shift, or his gamepad */
   readP2(): InputState {
     let x = 0, y = 0;
-    const k = this.keys;
+    const { k, tap } = this.dirKeys(['arrowleft', 'arrowright', 'arrowup', 'arrowdown']);
     if (k.has('arrowleft')) x -= 1;
     if (k.has('arrowright')) x += 1;
     if (k.has('arrowup')) y += 1;
     if (k.has('arrowdown')) y -= 1;
-    if (this.smoothKeys && (x || y)) ({ x, y } = this.steer2.apply(x, y, ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'].filter((c) => k.has(c)).length));
+    if (this.smoothKeys && (x || y)) ({ x, y } = this.steer2.apply(x, y, ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'].filter((c) => k.has(c)).length, tap));
     else if (!x && !y) this.steer2.apply(0, 0, 0);
     const pad = this.pads()[1];
     if (pad) {
@@ -202,8 +227,8 @@ export class Input {
 
   read(): InputState {
     let x = 0, y = 0;
-    const k = this.keys;
     const arrows = !this.versus;
+    const { k, tap } = this.dirKeys(['a', 'd', 'w', 's', ...(arrows ? ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'] : [])]);
     if ((arrows && k.has('arrowleft')) || k.has('a')) x -= 1;
     if ((arrows && k.has('arrowright')) || k.has('d')) x += 1;
     if ((arrows && k.has('arrowup')) || k.has('w')) y += 1;
@@ -211,7 +236,7 @@ export class Input {
 
     if (this.smoothKeys && (x || y)) {
       const n = ['a', 'd', 'w', 's', ...(arrows ? ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'] : [])].filter((c) => k.has(c)).length;
-      ({ x, y } = this.steer1.apply(x, y, n));
+      ({ x, y } = this.steer1.apply(x, y, n, tap));
     } else if (!x && !y) this.steer1.apply(0, 0, 0);
     const pad = this.pad();
     if (pad) {

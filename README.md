@@ -759,6 +759,27 @@ the seven cup clubs (with their strength in stars) or **Surprise me**. **TACTICS
 play: **Their usual** (each club's own system), one of the four systems, or a surprise. The card
 on the right shows who and how; their kit and colours are used in the match.
 
+## Tidy-up (December)
+
+- **Rovers no longer stand on top of each other.** Two markers picking up two of your attackers
+  standing together used to end up shoulder to shoulder. Now each Rovers player off the ball
+  heads for a spot at least 2.4 m from the ones already taken this step. Pairs closer than 2 m:
+  0.11 → 0.08 at a time (`npm run spacing`).
+- **Crosses belong to the crossing sides.** An overload out wide only ends in a cross for a side
+  that crosses (Direct, Mid-block). Positional play and the press work it inside or pull it back
+  instead. Crosses a match for the crossing sides against the others: 4.7 vs 2.6, up from 4.2 vs
+  3.8 (`npm run attacks`).
+- **Quick key taps are never lost.** On a slow machine, a tap of a direction key could start and
+  end between two frames and never be seen. It now counts, for as long as it was actually held.
+  This mattered for the keyboard's smooth turns, which the browser check runs at about 10 frames a
+  second.
+- **The difficulty check measures chances as well as goals.** A dozen matches' goals swing a lot
+  on a few finishes, so expected goals (xG) are measured too. It checks that each level gives you
+  fewer chances than the one below, and that Easy and Hard are far apart in both chances and
+  goals. Over three different sets of 12 matches, xG difference a match: Easy +1.6 to +2.2,
+  Normal +0.2 to +0.9, Hard −0.1 to −0.4.
+- **Fixed earlier:** a substitute for an injured man inherited his injury.
+
 ## Penalties, free kicks and shootouts (`npm run pens`, `node tools/pens.mjs`)
 
 - **Taking a penalty.** A yellow target sits in the goal mouth. Move it with the stick (left/right

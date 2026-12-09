@@ -2848,6 +2848,20 @@ function stepOpponents(w: World) {
     spreadSpots(blocks, fixed, 6);
   }
 
+  // where the men off the ball are heading this step: the next one picks a spot clear of them (two
+  // markers on two attackers standing together don't end up on top of each other)
+  const taken: { x: number; y: number }[] = [];
+  const clearOf = (x: number, y: number) => {
+    const GAP = 2.4;
+    for (const t of taken) {
+      const dx = x - t.x, dy = y - t.y, dd = len(dx, dy);
+      if (dd >= GAP) continue;
+      // (stand off sideways: across the pitch, the side he's already on)
+      const nx = dd > 1e-3 ? dx / dd : x >= t.x ? 1 : -1, ny = dd > 1e-3 ? dy / dd : 0;
+      x = t.x + nx * GAP; y = t.y + ny * GAP;
+    }
+    return { x: clamp(x, -HALF_W + 0.5, HALF_W - 0.5), y };
+  };
   for (const d of w.opp) {
     const a = d.profile.attrs;
     // better Positioning: reacts to the play sooner
@@ -2914,13 +2928,15 @@ function stepOpponents(w: World) {
       // a marker goes with his man (no lag, at full speed, reading where he's going); the rest drift into shape
       const man = w.match && !cut ? (manMarkFor(w, d) ?? zoneMarkFor(w, d)) : null;
       if (man) {
-        d.tgtX = s.x + man.vx * 0.3; d.tgtY = s.y + man.vy * 0.3; d.why = 'mark-' + attackerType(man);
+        const c = clearOf(s.x + man.vx * 0.3, s.y + man.vy * 0.3);
+        d.tgtX = c.x; d.tgtY = c.y; d.why = 'mark-' + attackerType(man);
       } else if (cut) {
         d.tgtX = s.x; d.tgtY = s.y; // reading a pass: straight there
       } else {
         const kk = Math.min(1, DT / tau);
         d.tgtX += (s.x - d.tgtX) * kk; d.tgtY += (s.y - d.tgtY) * kk;
       }
+      if (!cut) { const c = clearOf(d.tgtX, d.tgtY); d.tgtX = c.x; d.tgtY = c.y; taken.push(c); }
       tx = d.tgtX; ty = d.tgtY;
       const far = len(tx - d.x, ty - d.y);
       maxSp = cut || man ? topSpeed(d) : far > 6 ? topSpeed(d) * 0.85 : 5;
@@ -7597,7 +7613,9 @@ function attackMoves(w: World, c: Player, pressure: number, composure: number) {
     }
   }
   // 2. a cross from wide in the final third
-  const ovl = w.oppMove?.kind === 'overload';
+  // (an overload out wide ends in a cross only for a side that crosses; the others work it inside or
+  //  pull it back)
+  const ovl = w.oppMove?.kind === 'overload' && W.cross >= 0.3;
   const isoCross = w.oppMove?.kind === 'isolation' && W.cross >= 0.5; // a crossing side's winger, once isolated, gets it in
   if (Math.abs(c.x) > 17 && c.y < -HALF_L + (ovl ? 12 : 30) && (w.oppMove?.kind === 'cross' || ovl || isoCross ||
       // (decided every half second, not every frame: a wide man lingering out there doesn't make any side a crossing side)
