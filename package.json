@@ -57,7 +57,8 @@
     "cup": "tsx tools/cup.ts",
     "clubs": "tsx tools/clubs.ts",
     "netsmooth": "tsx tools/netsmooth.ts",
-    "anims": "tsx tools/anims.ts"
+    "anims": "tsx tools/anims.ts",
+    "pens": "tsx tools/pens.ts"
   },
   "dependencies": {
     "lil-gui": "^0.20.0",

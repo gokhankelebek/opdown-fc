@@ -21,6 +21,8 @@ for (let m = 0; m < Number(process.env.MATCHES ?? 8); m++) {
     step(w, cpuInput(w, pilot)); s++;
     // (a penalty or a goal after the added time is up keeps the half going: that's allowed)
     if (w.addedMin > 0 && w.clock > half * w.halfLen + (w.addedMin * w.halfLen) / 45 && w.events.some((e) => e === 'penalty' || e === 'goal' || e === 'conceded')) excused = true;
+    // (nor a penalty still being taken when the time's up: it's completed first, Law 14)
+    if (w.addedMin > 0 && (w.penLive || w.setPiece?.kind === 'penalty') && w.clock > half * w.halfLen + (w.addedMin * w.halfLen) / 45) excused = true;
     // (nor does a shot still on its way when the half-minute's up: he waits for it to land)
     if (w.addedMin > 0 && before.struck && w.clock > half * w.halfLen + ((w.addedMin + 0.5) * w.halfLen) / 45) excused = true;
     if (before.phase === 'play' && w.phase !== 'play') {

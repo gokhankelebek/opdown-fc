@@ -8,6 +8,8 @@ import { throughSpot, breaksLines, canTurn, lineBreakValue, offsideNow, oppLines
 /** what it's in the middle of: a held button, and when it last decided */
 export interface Autopilot {
   holdLeft: number;
+  /** a penalty: the spot in the goal it's moving the target to */
+  penAt?: { x: number; z: number } | null;
   aim: { x: number; y: number };
   release: boolean;
   frame: number;
@@ -109,12 +111,16 @@ export function cpuInput(w: World, m: Autopilot): InputState {
     if (sp.team !== 'us' || sp.t < 1.5) return idle;
     const gd = len(b.x, HALF_L - b.y);
     if (sp.kind === 'penalty') {
-      const side = Math.floor(w.t * 7) % 2 ? 1 : -1; // either corner
-      return press(m, unit(side * (2.3 + wob(m, 3) * 1.2) - b.x, HALF_L - b.y), 8 + Math.floor(wob(m, 4) * 14));
+      // move the target to a corner (low, or now and then high), then 55–80% power
+      if (!m.penAt) m.penAt = { x: (wob(m, 3) > 0.5 ? 1 : -1) * (2.4 + wob(m, 6) * 0.7), z: wob(m, 7) < 0.7 ? 0.4 : 1.7 };
+      const dx = m.penAt.x - w.penAim.x, dz = m.penAt.z - w.penAim.z;
+      if (Math.abs(dx) > 0.1 || Math.abs(dz) > 0.1) return { x: Math.max(-1, Math.min(1, dx * 4)), y: Math.max(-1, Math.min(1, dz * 4)), button: false };
+      m.penAt = null;
+      return press(m, { x: 0, y: 0 }, Math.round((0.55 + wob(m, 4) * 0.25) * 60));
     }
     if (sp.kind === 'free' && gd < 26 && Math.abs(b.x) < 14) {
-      // over the wall into the far half: shot, and the keeper's side
-      return press(m, unit((b.x > 0 ? -2.8 : 2.8) - b.x, HALF_L - b.y), 20);
+      // curled: aimed just outside the far post, it bends back in over the wall (about half power)
+      return press(m, unit((b.x > 0 ? -5.2 : 5.2) - b.x, HALF_L - b.y), 30);
     }
     if (sp.kind === 'corner' || (sp.kind === 'free' && gd < 40)) {
       // the best header in the box

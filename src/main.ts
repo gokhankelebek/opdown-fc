@@ -247,6 +247,7 @@ let firstFrame = true;
 /** a new match (R, a rematch): 0–0 again, and the intro */
 function newMatch() {
   restartMatch(world);
+  world.pensIfLevel = cupMatch; // (a cup tie level at full time goes to a shootout you play)
   rec.clear(); pendingReplay = null; endReplay();
   pickSide();
 }
@@ -494,7 +495,10 @@ function cupResult() {
   let pens: [number, number] | undefined;
   if (world.goals === world.against) {
     const takers = (list: typeof world.team) => [...list].sort((a, b) => b.profile.attrs.finishing - a.profile.attrs.finishing).slice(0, 5).map((p) => p.profile.attrs.finishing);
-    pens = shootout(takers(world.team), takers(world.opp), world.homeKeeper?.profile.gk?.reflexes ?? 12, world.keeper.profile.gk?.reflexes ?? 12);
+    const so = world.shootout;
+    // the shootout you played (or, if there wasn't one, the old reckoning)
+    pens = so?.winner ? [so.us.filter(Boolean).length, so.them.filter(Boolean).length]
+      : shootout(takers(world.team), takers(world.opp), world.homeKeeper?.profile.gk?.reflexes ?? 12, world.keeper.profile.gk?.reflexes ?? 12);
     hud.lowerThird(`TFC <b>${world.goals}–${world.against}</b> ${world.oppShort}`, `${pens[0] > pens[1] ? 'TFC win' : `${world.oppName} win`} ${Math.max(...pens)}–${Math.min(...pens)} on penalties`, pens[0] > pens[1] ? 'us' : 'them');
   }
   const ours = new Set([...world.team, ...world.subs.us.off, ...world.subs.us.injured, ...world.sentOff.filter((p) => world.sentOffSide.get(p) !== 'them')]);

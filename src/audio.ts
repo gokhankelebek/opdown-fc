@@ -218,12 +218,12 @@ export class GameAudio {
     this.lastV = { x: b.vx, y: b.vy, z: b.vz };
 
     // goals
-    if (has('goal')) {
+    if (has('goal') || has('sogoal')) {
       this.play('net', 0.9, { pan: pan(b.x) });
       this.play('goal', 1.0, { bus: 'crowd' });
       this.roar = 1; this.shotAt = -99;
     }
-    if (has('conceded')) {
+    if (has('conceded') || has('soconceded')) {
       this.play('net', 0.75, { pan: pan(b.x) });
       this.play('groan', 0.85, { bus: 'crowd' });
       this.hush = 1; this.shotAt = -99;

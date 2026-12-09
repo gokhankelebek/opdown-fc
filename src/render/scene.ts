@@ -161,9 +161,13 @@ export class GameScene {
   /** player 2's man (two players): a light blue ring */
   private ring2: THREE.Mesh;
   private trail: THREE.Line;
+  /** a penalty: the target you're aiming at in the goal mouth */
+  private aimRing: THREE.Group;
+  /** a free kick: the dotted line it would take */
+  private fkDots: THREE.Points;
   private trailPts: THREE.Vector3[] = [];
   private camTarget = new THREE.Vector3(0, 0, -10);
-  private keeperViews = new Map<Keeper, { model: PlayerModel; anim: PlayerAnimator; prevX: number; tilt: number }>();
+  private keeperViews = new Map<Keeper, { model: PlayerModel; anim: PlayerAnimator; prevX: number; tilt: number; lift?: number }>();
   private placeholderKeeper: PlayerModel | null;
   private clock = 0;
   /** P cycles: 0 = match camera, 1 = close camera on the player, 2 = close camera on the keeper */
@@ -322,6 +326,23 @@ export class GameScene {
       new THREE.LineDashedMaterial({ color: 0xffd23f, dashSize: 0.5, gapSize: 0.35, transparent: true, opacity: 0.9 }),
     );
     this.scene.add(this.trail);
+
+    // the penalty target (in the plane of the goal) and the free kick's dotted line
+    this.aimRing = new THREE.Group();
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide });
+    this.aimRing.add(new THREE.Mesh(new THREE.RingGeometry(0.34, 0.45, 32), ringMat));
+    for (const [w2, h2] of [[0.9, 0.06], [0.06, 0.9]]) this.aimRing.add(new THREE.Mesh(new THREE.PlaneGeometry(w2, h2), ringMat));
+    this.aimRing.renderOrder = 5;
+    this.aimRing.children.forEach((c) => (c.renderOrder = 5));
+    this.aimRing.visible = false;
+    this.scene.add(this.aimRing);
+    const dotGeo = new THREE.BufferGeometry();
+    dotGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(64 * 3), 3));
+    this.fkDots = new THREE.Points(dotGeo, new THREE.PointsMaterial({ color: 0xfff3b0, size: 0.7, sizeAttenuation: true, transparent: true, opacity: 0.9, depthTest: false }));
+    this.fkDots.renderOrder = 5;
+    this.fkDots.frustumCulled = false;
+    this.fkDots.visible = false;
+    this.scene.add(this.fkDots);
 
     // bits of grass (or snow, or spray) kicked up by shots and slides
     const NB = 400;
@@ -890,10 +911,13 @@ export class GameScene {
       const shuffle = Math.min(1, Math.abs(kk.x - v.prevX) / Math.max(frameDt, 1e-4) / 3);
       v.prevX = kk.x;
       // dive: tip the whole body over sideways (world axis)
-      const tilt = kk.dive !== 0 ? -kk.dive * (kk.recoverT > 0 ? 1.45 : 1.15) : 0;
+      // (a penalty dive you chose: high, he flies up towards the top corner; low, he goes down flat)
+      const hi = kk.dive !== 0 && kk.recoverT <= 0 ? kk.diveHigh ?? 0 : 0;
+      const tilt = kk.dive !== 0 ? -kk.dive * (kk.recoverT > 0 ? 1.45 : hi > 0 ? 0.95 : hi < 0 ? 1.4 : 1.15) : 0;
       v.tilt += (tilt - v.tilt) * (1 - Math.exp(-18 * frameDt));
       v.model.root.rotation.z = v.tilt;
-      v.model.root.position.y = Math.abs(v.tilt) * 0.12;
+      v.lift = (v.lift ?? 0) + ((hi > 0 ? 0.6 : 0) - (v.lift ?? 0)) * (1 - Math.exp(-14 * frameDt));
+      v.model.root.position.y = Math.abs(v.tilt) * 0.12 + v.lift;
       v.anim.update({
         dt: frameDt, t: this.clock + (kk === k ? 1.3 : 2.9),
         yaw: Math.atan2(kk.fx, -kk.fy),
@@ -956,6 +980,25 @@ export class GameScene {
       this.trail.computeLineDistances();
       this.trail.visible = true;
     } else this.trail.visible = false;
+
+    // a penalty you're taking: the target; a free kick: the line it would take
+    const sp = w.setPiece;
+    const pen = !!sp && sp.kind === 'penalty' && sp.team === 'us';
+    this.aimRing.visible = pen;
+    if (pen) {
+      this.aimRing.position.set(w.penAim.x, w.penAim.z, -HALF_L + 0.06);
+      const pulse = 1 + Math.sin(this.clock * 6) * 0.06 + (w.charging ? Math.min(1, w.charge) * 0.25 : 0);
+      this.aimRing.scale.setScalar(pulse);
+    }
+    const line = sp && sp.team === 'us' ? w.fkLine : null;
+    this.fkDots.visible = !!line && line.length > 1;
+    if (line && line.length > 1) {
+      const pos = this.fkDots.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const n = Math.min(64, line.length);
+      for (let i = 0; i < n; i++) pos.setXYZ(i, line[i].x, line[i].z + BALL_R, -line[i].y);
+      pos.needsUpdate = true;
+      this.fkDots.geometry.setDrawRange(0, n);
+    }
 
     // camera: follows the ball, leaning towards the goal you're attacking
     // look ahead along the ball's travel, and lean towards the goal in the final third

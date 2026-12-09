@@ -1,6 +1,6 @@
 import { HALF_L, HALF_W, PITCH, tuning } from './sim/constants';
 import { headline } from './sim/profile';
-import { clockLabel, cycleSystem, passLengthFor, systemInfo, type World } from './sim/world';
+import { clockLabel, cycleSystem, FK_FULL, FK_NAMES, PEN_FULL, passLengthFor, systemInfo, type World } from './sim/world';
 import { StatsView } from './statsView';
 import { TeamSheet } from './teamSheet';
 
@@ -231,9 +231,12 @@ export class Hud {
     if (this.radarOn) this.drawRadar(w);
     if (w.match) {
       const mm = clockLabel(w);
-      const when = w.phase === 'full' ? 'FT' : w.phase === 'break' ? 'HT' : mm.min + (mm.added > 0 ? ` <span class="added">+${mm.added}</span>` : '');
+      const so = w.shootout;
+      const dots = (k: boolean[]) => k.map((x) => `<i class="${x ? 'in' : 'miss'}"></i>`).join('') + '<i></i>'.repeat(Math.max(0, 5 - k.length));
+      const pens = so ? `<span class="pens">${dots(so.us)}<b>${so.us.filter(Boolean).length}–${so.them.filter(Boolean).length}</b>${dots(so.them)}</span>` : '';
+      const when = w.phase === 'pens' ? 'PENS' : w.phase === 'full' ? (so ? 'PENS' : 'FT') : w.phase === 'break' ? 'HT' : mm.min + (mm.added > 0 ? ` <span class="added">+${mm.added}</span>` : '');
       this.score.innerHTML = `<span class="chip"></span>TFC <b>${w.goals}</b><span class="dash">–</span><b>${w.against}</b> ${w.oppShort}<span class="chip away"></span>` +
-        `<span class="clock">${when}</span><span class="dim">possession ${Math.round((100 * w.possUs) / Math.max(1e-6, w.possUs + w.possThem))}% · shots ${w.shots}–${w.oppShots} · passes ${w.passesDone}/${w.passes}</span>` +
+        `<span class="clock">${when}</span>${pens}<span class="dim"${so ? ' style="display:none"' : ''}>possession ${Math.round((100 * w.possUs) / Math.max(1e-6, w.possUs + w.possThem))}% · shots ${w.shots}–${w.oppShots} · passes ${w.passesDone}/${w.passes}</span>` +
         (w.ourPressT > 0.5 ? '<span class="press us">PRESS</span>' : '') + `<span class="me">${w.gkActive ? 'GK' : '#' + w.player.num}</span>`;
     } else {
       this.score.innerHTML = `<span class="chip"></span>TFC <b>${w.goals}</b><span class="dim">goals · ${w.shots} shots · ${w.saves} saved · passes ${w.passesDone}/${w.passes}</span><span class="me">#${w.player.num}</span>`;
@@ -280,23 +283,41 @@ export class Hud {
 
     const ch = w.gkCharging ? w.gkCharge : w.charge;
     const on = w.charging || w.gkCharging;
-    const p = on ? Math.min(1, ch / tuning.maxHold) : 0;
+    // a penalty or a free kick at goal: a power bar of its own (a penalty's has a red line: past it, it flies)
+    const spUs = w.setPiece && w.setPiece.team === 'us' ? w.setPiece : null;
+    const penBar = !w.gkCharging && spUs?.kind === 'penalty';
+    const fkBar = !w.gkCharging && spUs?.kind === 'free' && (w.fkType === 'curl' || w.fkType === 'driven');
+    const full = penBar ? PEN_FULL : fkBar ? FK_FULL : tuning.maxHold;
+    const p = on ? Math.min(1, ch / (penBar ? PEN_FULL * 1.25 : fkBar ? FK_FULL * 1.15 : full)) : 0;
     this.power.classList.toggle('on', on);
+    this.power.classList.toggle('pen', penBar);
     this.powerFill.style.width = `${p * 100}%`;
     this.powerFill.classList.toggle('shot', ch >= tuning.tapTime && (w.gkCharging || w.chargeKind === 'shot'));
     this.powerFill.classList.toggle('long', ch >= tuning.tapTime && !w.gkCharging && w.chargeKind === 'pass');
     // what letting go now will do: a pass (tap), a long ball (held, no shot on), or a shot
-    const label = !on ? '' : ch < tuning.tapTime ? 'PASS' : w.gkCharging || w.chargeKind === 'shot' ? 'SHOT' : `LONG ${Math.round(passLengthFor(ch) ?? 0)} m`;
+    const label = !on ? '' : penBar ? (ch < tuning.tapTime ? 'CHIP' : ch < PEN_FULL * 0.55 ? 'PLACED' : ch < PEN_FULL * 0.85 ? 'HARD' : 'TOO HARD!')
+      : fkBar ? (ch < tuning.tapTime ? 'PASS' : `${w.fkType === 'curl' ? 'CURL' : 'DRIVEN'} ${Math.round(Math.min(1.15, ch / FK_FULL) * 100)}%`)
+      : ch < tuning.tapTime ? 'PASS' : w.gkCharging || w.chargeKind === 'shot' ? 'SHOT' : `LONG ${Math.round(passLengthFor(ch) ?? 0)} m`;
     if (label && label !== this.powerLabel.textContent) this.powerLabel.textContent = label;
     this.gk.classList.toggle('active', w.gkActive);
     // how to take the set piece you're on
     const sp = w.setPiece && w.setPiece.team === 'us' ? w.setPiece : null;
     let hint = '';
     if (w.throwIn && w.throwIn.team === 'us') hint = '<b>THROW-IN</b> aim with the stick · <b>tap</b> to his feet · <b>hold</b> long throw';
-    else if (sp?.kind === 'free') hint = sp.wall.length
-      ? '<b>FREE KICK</b> aim · <b>tap</b> pass · <b>hold</b> shoot, then <b>aftertouch</b>: pull back to lift it over the wall, sideways to curl'
-      : '<b>FREE KICK</b> aim with the stick · <b>tap</b> pass · <b>hold</b> a long ball';
-    else if (sp?.kind === 'penalty') hint = '<b>PENALTY</b> aim for a corner · <b>tap</b> placed · <b>hold</b> harder';
+    else if (sp?.kind === 'free') {
+      const t = w.fkType;
+      const how = t === 'curl' ? 'aim wide of the post, it bends in · <b>hold</b>: power, watch the line'
+        : t === 'driven' ? 'low and hard, under a jumping wall · <b>hold</b>: power'
+        : t === 'cross' ? 'aim at a man · <b>press</b> to loft it to him'
+        : '<b>tap</b> a pass · <b>hold</b> a long ball';
+      hint = `<b>FREE KICK · ${FK_NAMES[t]}</b> ${how} · <b>switch</b>: another kick`;
+    } else if (sp?.kind === 'penalty') hint = '<b>PENALTY</b> move the <b>target</b> with the stick · <b>hold</b> for power (past the red line it flies) · <b>tap</b> to chip it';
+    else if (w.setPiece?.kind === 'penalty' && w.setPiece.team === 'them' && w.homeKeeper) {
+      const d = w.penDive;
+      const now = !d ? 'your keeper guesses' : d.side === 0 ? 'STANDING TALL' : `DIVE ${d.side < 0 ? 'LEFT' : 'RIGHT'} ${d.high ? 'HIGH' : 'LOW'}`;
+      const habit = w.penHabit ? ` · ${w.penHabit.name.split(' ').pop()} usually goes ${w.penHabit.side < 0 ? 'left' : 'right'}` : '';
+      hint = `<b>SAVE IT</b> hold the <b>stick</b> the way you'll dive · <b>+ button</b> high · <b>button</b> alone: stay up · <b>${now}</b>${habit}`;
+    }
     else if (sp?.kind === 'corner') hint = '<b>CORNER</b> aim at a man in the box · <b>tap</b> cross it to him · aim up the line for the short one';
     else if (sp?.kind === 'kickoff') hint = '<b>KICK-OFF</b> it has to be kicked: aim and <b>tap</b>';
     else if (w.goalKick === 'us') hint = '<b>GOAL KICK</b> aim · <b>tap</b> short to a centre-back · <b>hold</b> long';

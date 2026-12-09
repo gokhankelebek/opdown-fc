@@ -75,11 +75,23 @@ function kickIt(w: World, x: number, y: number, hold = 1) {
   // a low shot at goal through the wall (it covers the near post)
   const cx = wall.reduce((a, p) => a + p.x, 0) / wall.length, cy = wall.reduce((a, p) => a + p.y, 0) / wall.length;
   const dx = cx - w.ball.x, dy = cy - w.ball.y, l = Math.hypot(dx, dy);
+  w.fkType = 'driven'; // (a low drive: no curl round it)
+  const snap = structuredClone(w);
   kickIt(w, dx / l, dy / l, 12);
   w.ball.vz = 1; // keep it low
+  w.wallJump = w.wall.map(() => false); // (a wall that stays down)
   let hit = false;
   for (let i = 0; i < 60 && !hit; i++) { step(w, idle); if (w.events.includes('wall')) hit = true; }
-  check(hit, 'a low shot hits the wall');
+  check(hit, 'a low shot hits a wall that stays down');
+  // the same along the floor with the wall in the air: under it
+  const w2 = snap;
+  w2.fkType = 'driven';
+  kickIt(w2, dx / l, dy / l, 12);
+  w2.ball.vz = 0; w2.ball.z = 0;
+  w2.wallJump = w2.wall.map(() => true);
+  let hit2 = false;
+  for (let i = 0; i < 60 && !hit2; i++) { step(w2, idle); if (w2.events.includes('wall')) hit2 = true; }
+  check(!hit2, 'driven along the floor as the wall jumps: it goes under them');
 }
 
 // ---- 3. no own goal straight from a free kick: corner instead ----

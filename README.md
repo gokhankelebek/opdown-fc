@@ -759,6 +759,44 @@ the seven cup clubs (with their strength in stars) or **Surprise me**. **TACTICS
 play: **Their usual** (each club's own system), one of the four systems, or a surprise. The card
 on the right shows who and how; their kit and colours are used in the match.
 
+## Penalties, free kicks and shootouts (`npm run pens`, `node tools/pens.mjs`)
+
+- **Taking a penalty.** A yellow target sits in the goal mouth. Move it with the stick (left/right
+  across the goal, up/down for height, as far as just outside the frame). Hold the button for
+  power and let go: the bar has a red line at 85%. Below it, a harder penalty is quicker and harder
+  to save but drifts further from the target. Past it, the ball starts to fly, and if you hold all
+  the way it goes over the bar or wide. How close it lands to the target depends on the taker's
+  finishing. A **tap** chips it at about 11 m/s: a Panenka down the middle beats a keeper who
+  dives and is caught by one who stays up.
+- **Their keeper learns.** He remembers which side your penalties have gone this match and dives
+  that way more often. Put five to the left and he goes left nearly every time.
+- **Saving theirs.** Hold the stick left or right to dive low that way. Add the button to dive
+  high. Press the button alone to stand tall. Touch nothing and your keeper guesses for himself.
+  Your choice locks in as he strikes. A dive you choose goes further than one your keeper guesses,
+  and height matters: a high dive goes over one along the floor, and a low dive can't reach the
+  top corner. Each Rovers taker has a favourite side, which the hint names ("Lund usually goes
+  right"). He picks it about two times in three.
+- **Free kicks.** Press **switch** (the SWAP button / your switch key) to choose the kick:
+  - **Curl it** (the default in range): aim wide of the post and it bends back in. Hold for
+    power. A **dotted line** shows the flight as the game will fly it, live as you hold: direction,
+    height, curl and dip. About half power from 22 m clears the wall and dips under the bar.
+    Aftertouch still works once it's in the air.
+  - **Driven**: low and hard.
+  - **Cross it**: lofted to the man you're aiming at, with the arc drawn to him.
+  - **Short**: tap a pass, hold for a long ball.
+
+  A tap is always a pass to feet.
+- **The wall jumps** when it's a shot. Most of them leave the ground from about 0.12 s to 0.6 s
+  after the strike and block up to 2.3 m, but a ball along the floor goes under them. One may stay
+  down, and he blocks up to head height.
+- **Shootouts.** A cup tie that's level at full time goes to penalties you play, instead of the
+  automatic result. Five each, then sudden death, and it stops early once one side can't catch
+  up. You take every TFC kick and save every Rovers one, at both ends. The scoreboard shows a
+  green or red dot for each kick. The shootout's shots and saves don't go into the match stats,
+  and the result goes into the cup.
+- **Fixed along the way:** a substitute coming on for an injured man inherited his injury timer, so
+  he was "helped off" too a few seconds later.
+
 ## The cup (`npm run cup`, `npm run clubs`, `node tools/cup.mjs`)
 
 **CUP** on the title screen: eight teams (you and seven clubs) drawn at random into a knockout

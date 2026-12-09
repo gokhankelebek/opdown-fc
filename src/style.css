@@ -34,6 +34,15 @@ body { touch-action: none; -webkit-user-select: none; user-select: none; }
 .power .fill { height: 100%; width: 0; background: #7fd1ff; }
 .power .fill.shot { background: var(--gold); }
 .power .fill.long { background: #9be79b; }
+/* a penalty's power bar: the red line at 85% (past it, it flies) */
+.power .bar { position: relative; }
+.power.pen .bar::after { content: ''; position: absolute; left: 68%; top: 0; bottom: 0; right: 0; background: rgba(230,60,60,.35); border-left: 2px solid #e63c3c; }
+/* the shootout: a dot for each kick */
+.score .pens { display: inline-flex; align-items: center; gap: 3px; margin: 0 8px; }
+.score .pens b { margin: 0 6px; }
+.score .pens i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.5); display: inline-block; }
+.score .pens i.in { background: #4cd964; border-color: #4cd964; }
+.score .pens i.miss { background: #e63c3c; border-color: #e63c3c; }
 
 .stick, .kick, .gk, .swapbtn { display: none; }
 .touch .swapbtn { display: block; position: absolute; right: 150px; bottom: 112px; width: 58px; height: 58px; border-radius: 50%; border: 3px solid var(--ink); background: #2f9e6b; color: #fff; font-family: 'Press Start 2P', monospace; font-size: 9px; box-shadow: 0 4px 0 var(--ink); }

@@ -74,7 +74,7 @@ for (const f of FORMATION_ORDER) {
     while (w.phase !== 'full' && s++ < 60 * 900) {
       step(w, cpuInput(w, pilot));
       if (w.events.includes('knock')) knocks++;
-      if (w.events.includes('injury')) bad2++;
+      bad2 += w.events.filter((e) => e === 'injury').length; // (two in one step can happen)
       if (w.phase === 'play' && (w.team.length < 10 || w.opp.length < 10) && (w.subs.us.injured.length || w.subs.them.injured.length)) shortT++;
     }
     for (const side of ['us', 'them'] as const) {

@@ -138,11 +138,41 @@ export interface Keeper {
   hasRead: boolean;
   /** coming off his line to collect a loose / dropping ball */
   rushing: boolean;
+  /** a penalty dive you chose: 1 high, -1 low (0 / absent: his own) */
+  diveHigh?: number;
+  /** a penalty: he's chosen to stand his ground, seconds left */
+  penHold?: number;
 }
 
-export type GameEvent = 'injuredOff' | 'injury' | 'knock' | 'sub' | 'oppBall' | 'conceded' | 'oppPass' | 'oppShot' | 'hsave' | 'hclaim' | 'whistle' | 'tackle' | 'foul' | 'penalty' | 'beaten' | 'intercept' | 'block' | 'clear' | 'steal' | 'won' | 'heavy' | 'claim' | 'pass' | 'cross' | 'shot' | 'volley' | 'header' | 'goal' | 'save' | 'post' | 'out' | 'touch' | 'receive' | 'switch' | 'throw' | 'hclear' | 'advantage' | 'wall' | 'loose' | 'offside' | 'yellow' | 'red';
+export type GameEvent = 'sogoal' | 'soconceded' | 'injuredOff' | 'injury' | 'knock' | 'sub' | 'oppBall' | 'conceded' | 'oppPass' | 'oppShot' | 'hsave' | 'hclaim' | 'whistle' | 'tackle' | 'foul' | 'penalty' | 'beaten' | 'intercept' | 'block' | 'clear' | 'steal' | 'won' | 'heavy' | 'claim' | 'pass' | 'cross' | 'shot' | 'volley' | 'header' | 'goal' | 'save' | 'post' | 'out' | 'touch' | 'receive' | 'switch' | 'throw' | 'hclear' | 'advantage' | 'wall' | 'loose' | 'offside' | 'yellow' | 'red';
 
 export type Side = 'us' | 'them';
+/** your free kick: curled over the wall, driven, lofted to a man, or played short */
+export type FkType = 'curl' | 'driven' | 'cross' | 'short';
+export interface Shootout {
+  /** each kick so far: scored or not */
+  us: boolean[]; them: boolean[];
+  /** whose kick is next (or being taken) */
+  turn: Side;
+  /** the kick's been struck and not yet decided */
+  live: boolean;
+  /** seconds since it was struck */
+  t: number;
+  /** the pause before the next kick */
+  pause: number;
+  /** this kick went in */
+  scored: boolean;
+  /** the takers in order */
+  order: { us: Player[]; them: Player[] };
+  /** the winner, once it's decided */
+  winner: Side | null;
+  /** a kick set up and not yet struck */
+  armed: boolean;
+  /** this kick was saved (not missed) */
+  saved: boolean;
+  /** the match's shot and save counts at full time (the shootout's don't go into the match stats) */
+  keep: { shots: number; oppShots: number; saves: number; homeSaves: number; catches: number; claims: number };
+}
 export interface Restart {
   kind: 'kickoff' | 'throw' | 'goalkick' | 'corner' | 'free' | 'penalty';
   team: Side; x: number; y: number;
@@ -300,8 +330,23 @@ export interface World {
   against: number; oppShots: number; homeSaves: number;
   /** game seconds played; each half is halfLen seconds (shown as 45 minutes) */
   clock: number; half: 1 | 2; halfLen: number;
-  phase: 'play' | 'break' | 'full';
+  phase: 'play' | 'break' | 'full' | 'pens';
   breakT: number;
+  /** penalties: your aim in their goal mouth (x across, z up, metres) */
+  penAim: { x: number; z: number };
+  /** where your penalties have gone (-1 left, 0 middle, 1 right): their keeper learns your habits */
+  penHist: number[];
+  /** your keeper against their penalty: the dive you're holding (side in world x, -1/0/1; high or low) */
+  penDive: { side: number; high: boolean } | null;
+  /** their penalty taker's habit (world x side), for the hint */
+  penHabit: { name: string; side: number } | null;
+  /** your free kick: what you'll hit, and the flight it would take (the dotted line) */
+  fkType: FkType;
+  fkLine: { x: number; y: number; z: number }[] | null;
+  /** a penalty shootout (a cup draw) */
+  shootout: Shootout | null;
+  /** a cup tie: level at full time, it goes to penalties */
+  pensIfLevel?: boolean;
   /** added time this half, in match minutes (-1 until the 45th/90th minute, when the board goes up) */
   addedMin: number;
   /** stoppages so far this half (goals, penalties, cards, fouls...), in match minutes: what the added time makes up for */
@@ -412,6 +457,8 @@ export interface World {
   kickNoTouch: { team: Side; kind: SetKind; fresh: boolean } | null;
   /** the wall after the kick: it can block the ball for a moment */
   wall: Player[]; wallT: number; wallAt?: { x: number; y: number }[];
+  /** which of the wall jumped */
+  wallJump?: boolean[];
   /** a goal kick being taken: the ball's on the ground, opponents out of the area */
   goalKick: Side | null;
   /** Law 11: who was in an offside position when the last pass was played (judged if they then play the ball) */
@@ -501,7 +548,7 @@ export function createWorld(opts: { neutral?: boolean; opponents?: boolean; matc
     diveLog: [],
     opp: [], penalty: false, oppCarrier: null, oppHoldT: 0, oppGrace: 0, challengeCool: 0, kickId: 0, rng: 0x9e3779b9,
     tackles: 0, tacklesWon: 0, fouls: 0, penalties: 0, interceptions: 0, blocks: 0, beaten: 0, wonBack: 0, clearances: 0,
-    match, homeKeeper: null, against: 0, oppShots: 0, homeSaves: 0, clock: 0, half: 1, halfLen: 150, phase: 'play', breakT: 0, addedMin: -1, stoppageMin: 0, penLive: 0,
+    match, homeKeeper: null, against: 0, oppShots: 0, homeSaves: 0, clock: 0, half: 1, halfLen: 150, phase: 'play', breakT: 0, penAim: { x: 0, z: 0.9 }, penHist: [], penDive: null, penHabit: null, fkType: 'curl', fkLine: null, shootout: null, addedMin: -1, stoppageMin: 0, penLive: 0,
     lastTouch: 'us', restart: null, oppPassTarget: null, oppHeldT: 0, oppQuickPass: false, stallT: 0,
     oppPressT: 0, ourPressT: 0, pressWhy: '', ourPresser: null, possUs: 0, possThem: 0, seqPasses: 0, seqSide: 'us', seqLog: [], pocketPrev: { us: new Map(), them: new Map() }, thirdMan: null, oppBait: false, oppBoxJobs: new Map(), lineBreaks: { us: 0, them: 0 }, lineBreaks2: { us: 0, them: 0 }, lbPending: null,
     gkShort: 0, gkLong: 0, gkLost: 0, gkWatchT: 0, gkWatchSide: null, prevTouchSide: 'us', prevTheirHold: false,
@@ -1613,13 +1660,14 @@ export function step(w: World, rawInput: InputState, p2: InputState | null = nul
   } else ctl = null;
   moveWorld = w;
   try { stepInner(w, rawInput); } finally { ctl = null; moveWorld = null; }
-  trackPossession(w);
+  if (w.phase !== 'pens') trackPossession(w);
   w.p2Prev = !!p2?.button;
   refereeWatch(w);
   // a man who's been fouled is on the ground for a moment: he doesn't go anywhere (and certainly
   // not on his knees with the ball)
   const fl = w.fouled;
   if (fl && (w.t - fl.t < FALL_T || (fl.p.downT ?? 0) > 0)) { fl.p.x = fl.x; fl.p.y = fl.y; fl.p.vx = fl.p.vy = 0; }
+  if (w.phase === 'pens') return; // (a shootout: none of the match's bookkeeping)
   if (w.match) injuries(w);
   if (w.match) countLineBreaks(w);
   if (w.match) { offsideLaw(w); throwTouches(w); setPieceAfter(w); }
@@ -1664,6 +1712,7 @@ function stepInner(w: World, rawInput: InputState) {
   // ---------- a throw-in / free kick / penalty / corner / kick-off waiting to be taken ----------
   if (w.throwIn) { stepThrowIn(w, input); w.prevButton = input.button; return; }
   if (w.setPiece) { stepSetPiece(w, input); w.prevButton = input.button; return; }
+  if (w.phase === 'pens') { shootoutLive(w); w.prevButton = input.button; return; }
 
   // ---------- your switch button ----------
   if (input.swap && !w.prevSwapBtn && !w.gkControl) manualSwitch(w);
@@ -2121,7 +2170,7 @@ function stepKeeper(w: World, mates: Player[], giveControl: boolean, manual?: { 
   // ----- on the floor after a dive -----
   if (k.recoverT > 0) {
     k.recoverT -= DT;
-    if (k.recoverT <= 0) { k.dive = 0; k.lean = 0; }
+    if (k.recoverT <= 0) { k.dive = 0; k.lean = 0; k.diveHigh = 0; }
     return null;
   }
 
@@ -2187,12 +2236,28 @@ function stepKeeper(w: World, mates: Player[], giveControl: boolean, manual?: { 
   // ----- a penalty: he can't wait to read it, he picks a side as it's struck (and sometimes stays up) -----
   if (w.penShotT > 0 && b.struck && k.dive === 0 && !k.hasRead && !manual) {
     k.hasRead = true;
-    const u = rand(w);
-    if (u < 0.85) {
-      const g = u < 0.425 ? -1 : 1;
-      k.dive = g; k.diveX = k.x + g * tuning.keeperDiveAcross; k.diveT = tuning.keeperDiveAcross / k.ph.diveSpeed + 0.3;
-    } else k.readX = k.x;
+    const yours = k === w.homeKeeper ? w.penDive : null;
+    // (a penalty dive is a guess made early: he launches himself further than at a shot he's read; how far
+    //  is his diving, and further still when it's you who chose it)
+    const PEN_ACROSS = clamp(1.6 * (k.ph.diveSpeed / tuning.keeperDiveSpeed), 1.3, 2.1) + (yours ? 0.35 : 0);
+    const dive = (g: number) => { k.dive = g; k.diveX = k.x + g * PEN_ACROSS; k.diveT = PEN_ACROSS / k.ph.diveSpeed + 0.3; };
+    if (yours) {
+      // you chose: (your keeper is stepped with the pitch turned round, so your left is his right)
+      if (yours.side === 0) { k.readX = k.x; k.penHold = 0.9; }
+      else { dive(-yours.side); k.diveHigh = yours.high ? 1 : -1; }
+    } else if (k !== w.homeKeeper && w.penHist.length) {
+      // facing your penalty: he's watched where your others went
+      const n = (s: number) => w.penHist.filter((h) => h === s).length;
+      const wl = 1 + 1.6 * n(-1), wr = 1 + 1.6 * n(1), wc = 0.3 + 1.6 * n(0);
+      const u = rand(w) * (wl + wr + wc);
+      if (u < wl) dive(-1); else if (u < wl + wr) dive(1); else { k.readX = k.x; k.penHold = 0.9; }
+    } else {
+      const u = rand(w);
+      if (u < 0.85) dive(u < 0.425 ? -1 : 1);
+      else k.readX = k.x;
+    }
   }
+  if (k.penHold && k.penHold > 0) k.penHold -= DT;
   // ----- mid-dive: fly towards the committed spot, can't change direction -----
   if (k.dive !== 0) {
     k.diveT -= DT;
@@ -2227,7 +2292,7 @@ function stepKeeper(w: World, mates: Player[], giveControl: boolean, manual?: { 
       }
       tx = k.readX;
     }
-    if (!reading) tx = k.x; // still reacting: stand still
+    if (!reading || (k.penHold ?? 0) > 0) tx = k.x; // still reacting (or standing tall at a penalty): stand still
     tx = clamp(tx, -gw + 0.3, gw - 0.3);
     const distGoal = len(b.x, b.y - lineY);
     // the closer the ball, the further he comes off his line to narrow the angle (up to ~2 m)
@@ -2244,7 +2309,7 @@ function stepKeeper(w: World, mates: Player[], giveControl: boolean, manual?: { 
 
     // dive: only at a struck ball (never at a dribble), and as late as possible:
     // just enough time left to fly across to where it will cross the line
-    if (reading && b.struck && b.vy > 8 && tLine > 0) {
+    if (reading && b.struck && b.vy > 8 && tLine > 0 && !((k.penHold ?? 0) > 0)) {
       const crossX = k.hasRead ? k.readX : b.x + b.vx * tLine;
       const gap = crossX - k.x;
       const across = Math.min(Math.abs(gap), tuning.keeperDiveAcross);
@@ -2265,10 +2330,13 @@ function stepKeeper(w: World, mates: Player[], giveControl: boolean, manual?: { 
   const reach = k.react > 0 && b.struck ? tuning.keeperBodyReach : diving ? k.ph.diveReach : k.ph.standReach;
   // a diving keeper's hands go high too, a little lower at full stretch; standing, he jumps to the bar
   const off0 = Math.abs(b.x - k.x);
-  const maxZ = diving ? 2.5 - off0 * 0.45 : 2.45;
+  // (a penalty dive you chose: high gets to the top corner but not one along the floor; low the reverse)
+  const hi = diving ? k.diveHigh ?? 0 : 0;
+  const maxZ = diving ? (hi > 0 ? 2.62 - off0 * 0.18 : hi < 0 ? 1.25 : 2.5 - off0 * 0.45) : 2.45;
+  const minZ = hi > 0 ? 0.55 : 0;
   const nearX = off0 < reach;
   const nearY = Math.abs(b.y - k.y) < 0.55;
-  if (nearX && nearY && b.z < maxZ) {
+  if (nearX && nearY && b.z < maxZ && b.z >= minZ) {
     const speed = len(b.vx, b.vy);
     w.saves++;
     w.aftertouchT = 0;
@@ -2387,6 +2455,15 @@ function checkGoalAndOut(w: World) {
   // path the ball took this step, not just where it ended up: a hard shot moves half a metre a
   // step and would otherwise jump straight through a post (and count as a goal, or as out).
   if (hitWoodwork(w)) return;
+  if (w.phase === 'pens' && (b.y > HALF_L || b.y < -HALF_L)) {
+    const so = w.shootout;
+    const end: Side = b.y > HALF_L ? 'us' : 'them';
+    if (so && so.live && !so.scored && end === so.turn && Math.abs(b.x) < gw && b.z < PITCH.goalHeight) {
+      so.scored = true; b.inNet = true;
+      w.events.push(end === 'us' ? 'sogoal' : 'soconceded');
+    }
+    return;
+  }
   if (b.y > HALF_L || b.y < -HALF_L) {
     // straight in from a throw-in, nobody touched it: no goal (goal kick, or a corner if it's your own net)
     // straight into his own team's net from a free kick / corner / kick-off: corner to the other side
@@ -4804,6 +4881,7 @@ function headedOnGoal(b: Ball) {
 }
 
 function matchClock(w: World) {
+  if (w.phase === 'pens') { shootoutTick(w); return w.phase === 'pens'; }
   if (w.phase === 'full') return false;
   if (w.phase === 'break') {
     w.breakT -= DT;
@@ -4836,6 +4914,7 @@ function matchClock(w: World) {
   w.events.push('whistle');
   w.setPiece = null; w.restart = null; w.throwIn = null;
   if (w.half === 1) { w.phase = 'break'; w.breakT = 3.5; say(w, 'HALF TIME', 3.5); }
+  else if (w.pensIfLevel && w.goals === w.against) startShootout(w);
   else { w.phase = 'full'; say(w, 'FULL TIME', 1e6); }
   return false;
 }
@@ -4875,7 +4954,7 @@ function settle(p: Player, x: number, y: number, fx = 0, fy = 1) {
 function resetKeeper(k: Keeper, side: 1 | -1) {
   k.x = 0; k.y = side * (HALF_L - 0.8); k.fx = 0; k.fy = -side;
   k.holding = false; k.holdT = 0; k.lean = 0; k.react = 0; k.dive = 0; k.diveT = 0; k.recoverT = 0;
-  k.parryCool = 0; k.readX = 0; k.hasRead = false; k.rushing = false;
+  k.parryCool = 0; k.readX = 0; k.hasRead = false; k.rushing = false; k.diveHigh = 0; k.penHold = 0;
 }
 
 function clearPlay(w: World) {
@@ -5136,6 +5215,15 @@ function setupSetPiece(w: World, r: Restart) {
     w.player = cand.reduce((a, p) => (len(p.x - b.x, p.y - b.y) < len(a.x - b.x, a.y - b.y) ? p : a), cand[0]);
   }
   w.charging = false; w.charge = 0;
+  w.fkLine = null; w.penDive = null;
+  if (kind === 'free' && atk === 'us') w.fkType = gd < 34 && Math.abs(b.x) < 20 && !r.indirect ? 'curl' : gd < 50 ? 'cross' : 'short';
+  if (kind === 'penalty') {
+    w.penAim = { x: 0, z: 0.8 };
+    if (atk === 'them') {
+      w.penHabit = { name: taker.profile.name, side: habitOf(taker) };
+      w.setPiece.decideT = w.phase === 'pens' ? 2.8 : 2.4;
+    }
+  }
 }
 
 /** everyone takes up his spot; you aim and kick (or Rovers decide) */
@@ -5242,16 +5330,27 @@ function stepSetPiece(w: World, input: InputState) {
     // aim with the stick; tap = pass (a cross into the box from a corner), hold = shot (or a lofted ball)
     const tk = sp.taker;
     w.player = tk;
+    if (sp.kind === 'penalty') { ourPenalty(w, sp, input); return; }
     const il = len(input.x, input.y);
     if (il > 0.3) { sp.aimX = input.x / il; sp.aimY = input.y / il; }
     w.kickStickX = sp.aimX; w.kickStickY = sp.aimY;
     const pressed = input.button && !w.prevButton;
     const released = !input.button && w.prevButton;
     if (pressed && sp.t > 0.3) { w.charging = true; w.charge = 0; }
+    if (sp.kind === 'free') {
+      // the switch button picks what you'll hit
+      if (input.swap && !w.prevSwapBtn && !w.charging) {
+        const order: FkType[] = ['curl', 'driven', 'cross', 'short'];
+        w.fkType = order[(order.indexOf(w.fkType) + 1) % order.length];
+        say(w, FK_NAMES[w.fkType], 0.9);
+      }
+      w.prevSwapBtn = !!input.swap;
+      if (ourFreeKick(w, sp, released)) return;
+    }
     if (w.charging) {
       w.charge += DT;
       if (released || w.charge >= tuning.maxHold) {
-        const kind: 'pass' | 'shot' = sp.kind === 'penalty' ? 'shot' : w.charge < tuning.tapTime || !shotMakesSense(w) ? 'pass' : 'shot';
+        const kind: 'pass' | 'shot' = w.charge < tuning.tapTime || !shotMakesSense(w) ? 'pass' : 'shot';
         kick(w, kind, w.charge);
         w.charging = false;
         endSetPiece(w);
@@ -5259,8 +5358,14 @@ function stepSetPiece(w: World, input: InputState) {
       }
     }
     if (sp.t > 10 && sp.t - DT <= 10) say(w, 'REF: TAKE IT!', 1.2);
-    if (sp.t > 14 && !w.charging) { kick(w, sp.kind === 'penalty' ? 'shot' : 'pass', 0); endSetPiece(w); }
+    if (sp.t > 14 && !w.charging) { kick(w, 'pass', 0); endSetPiece(w); }
     return;
+  }
+  // their penalty: you choose your keeper's dive (stick: the side, low; with the button: high; the button alone: stand tall)
+  if (sp.kind === 'penalty' && w.homeKeeper) {
+    const sx = Math.abs(input.x) > 0.3 && len(input.x, input.y) > 0.35 ? Math.sign(input.x) : 0;
+    if (sx || input.button) w.penDive = { side: sx, high: sx !== 0 && input.button };
+    else if (w.penDive && !w.penDive.side && !input.button) w.penDive = null;
   }
   // a free kick with a wall: the referee waits for the wall before they go for goal
   if (sp.wall.length && sp.t < 7 && sp.wall.some((m) => { const s2 = sp.spots.get(m); return !!s2 && len(m.x - s2.x, m.y - s2.y) > 1.2; })) return;
@@ -5281,7 +5386,7 @@ function rovSetPiece(w: World, sp: SetPiece) {
     const t = pick((o) => o.y - Math.abs(o.x) * 0.3 - len(o.x, o.y) * 0.2);
     oppPass(w, c, t, false);
   } else if (sp.kind === 'penalty') {
-    oppShoot(w, c, false, 'penalty');
+    rovPenalty(w, c);
   } else if (sp.kind === 'free' && gd < 29 && Math.abs(b.x) < 15 && rand(w) < 0.4 + (c.profile.attrs.finishing - 11) * 0.04) {
     fkShot(w, c);
   } else if ((sp.kind === 'corner' || (sp.kind === 'free' && gd < 40)) && rand(w) < 0.85) {
@@ -5339,9 +5444,338 @@ function endSetPiece(w: World) {
   w.setPiece = null;
   w.kickNoTouch = { team: sp.team, kind: sp.kind, fresh: true };
   w.throwBan = sp.taker;
-  if (sp.wall.length) { w.wall = sp.wall; w.wallT = 1.3; w.wallAt = sp.wall.map((p) => ({ x: p.x, y: p.y })); for (const p of sp.wall) p.headerAnim = 0.45; }
+  if (sp.wall.length) {
+    w.wall = sp.wall; w.wallT = 1.3; w.wallAt = sp.wall.map((p) => ({ x: p.x, y: p.y }));
+    // a shot: the wall jumps (most of them: one may stay down for the one along the floor)
+    const shot = w.lastKick === 'shot';
+    w.wallJump = sp.wall.map(() => shot && rand(w) < 0.8);
+    sp.wall.forEach((p, i) => { if (w.wallJump![i]) p.headerAnim = 0.5; });
+  }
   if (sp.team === 'them') sp.taker.tackleCool = 0.6;
   w.challengeCool = Math.max(w.challengeCool, 0.3);
+}
+
+// =====================================================================================
+// Penalties and free kicks you take, their penalties you save, and the shootout.
+// =====================================================================================
+
+/** a penalty: hold this long for full power (past 85% it starts to fly; let it run and it's over the bar) */
+export const PEN_FULL = 1.0;
+/** a free kick at goal: hold this long for full power */
+export const FK_FULL = 0.9;
+export const FK_NAMES: Record<FkType, string> = { curl: 'CURL IT', driven: 'DRIVEN', cross: 'CROSS IT', short: 'SHORT' };
+
+/** where a taker likes to put his penalties (world x side): the same every time for the same man */
+export function habitOf(p: Player) {
+  let h = 7;
+  for (const ch of p.profile.name) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return (h >>> 3) & 1 ? 1 : -1;
+}
+
+/** the time a ball struck at speed v takes to cover d metres through the air (drag slows it) */
+function flightTime(d: number, v: number) {
+  const k = tuning.airDrag;
+  const f = 1 - (k * d) / v;
+  return f > 0.2 ? -Math.log(f) / k : d / v;
+}
+
+/** your penalty: the stick moves the target in the goal mouth, hold for power, tap to chip it */
+function ourPenalty(w: World, sp: SetPiece, input: InputState) {
+  const gw = PITCH.goalWidth / 2;
+  const a = w.penAim;
+  const il = len(input.x, input.y);
+  if (il > 0.12) {
+    const ix = input.x / Math.max(1, il), iy = input.y / Math.max(1, il);
+    a.x = clamp(a.x + ix * 3.4 * DT, -gw - 0.9, gw + 0.9);
+    a.z = clamp(a.z + iy * 2.4 * DT, 0.1, 2.9);
+  }
+  // he faces the spot you're aiming at
+  const dx = a.x - sp.x, dy = HALF_L - sp.y, d = len(dx, dy) || 1;
+  sp.aimX = dx / d; sp.aimY = dy / d;
+  w.kickStickX = sp.aimX; w.kickStickY = sp.aimY;
+  w.chargeKind = 'shot';
+  const pressed = input.button && !w.prevButton;
+  const released = !input.button && w.prevButton;
+  if (pressed && sp.t > 0.4) { w.charging = true; w.charge = 0; }
+  if (w.charging) {
+    w.charge += DT;
+    if (released || w.charge >= PEN_FULL * 1.25) { penKick(w, w.charge); w.charging = false; endSetPiece(w); return; }
+  }
+  if (sp.t > 10 && sp.t - DT <= 10) say(w, 'REF: TAKE IT!', 1.2);
+  if (sp.t > 14 && !w.charging) { penKick(w, PEN_FULL * 0.5); endSetPiece(w); }
+}
+
+/** strike your penalty at the target: harder is harder to save and harder to keep down */
+function penKick(w: World, charge: number) {
+  const p = w.player, b = w.ball;
+  const chip = charge < tuning.tapTime;
+  const power = chip ? 0 : clamp(charge / PEN_FULL, 0, 1.25);
+  // a good finisher puts it where he meant to (1 for an average one, less is better)
+  const q = Math.sqrt(p.ph.finishError / tuning.finishError);
+  const over = Math.max(0, power - 0.85) / 0.15; // past the red line
+  const r1 = rand(w) * 2 - 1, r2 = rand(w) * 2 - 1, r3 = rand(w);
+  const tx = w.penAim.x + r1 * ((0.1 + 0.42 * power * power) * q + over * 0.45);
+  const tz = Math.max(0.05, w.penAim.z + r2 * (0.08 + 0.25 * power * power) * q + over * (0.6 + r3 * 1.3));
+  const v = chip ? 11.5 : p.ph.shotSpeed * (0.52 + 0.48 * Math.min(power, 1)) + over * 1.5;
+  const dx = tx - b.x, dy = HALF_L - b.y, d = len(dx, dy) || 1;
+  const t = flightTime(d, v);
+  w.lastKick = 'shot'; w.passTarget = null; w.throughBall = false; w.loftedToYou = false;
+  w.kicker = p; w.kickerCool = 0.35;
+  b.vx = (dx / d) * v; b.vy = (dy / d) * v; b.vz = (tz + 0.5 * GRAVITY * t * t) / t;
+  b.spin = 0; b.inFlightT = 0; b.struck = true;
+  w.kickId++; w.lastTouch = 'us';
+  w.kickDx = dx / d; w.kickDy = dy / d;
+  w.aftertouchT = 0; w.noTouchT = tuning.noTouchAfterKick;
+  w.penShotT = 0.8; w.shots++; w.events.push('shot');
+  p.kickAnim = 0.28;
+  w.keeper.react = w.keeper.ph.reaction; w.keeper.hasRead = false;
+  w.penHist.push(Math.abs(w.penAim.x) < 0.9 ? 0 : Math.sign(w.penAim.x));
+  if (chip) say(w, Math.abs(w.penAim.x) < 1 ? 'PANENKA!' : 'CHIPPED!', 0.9);
+}
+
+/** their penalty: his usual side more often than not, low or high, placed by his finishing */
+function rovPenalty(w: World, c: Player) {
+  const b = w.ball;
+  oppShoot(w, c, false, 'penalty'); // (the bookkeeping: shot counted, the keeper told)
+  if (!b.struck) return;
+  const gw = PITCH.goalWidth / 2;
+  const fin = c.profile.attrs.finishing;
+  const u = rand(w);
+  const habit = habitOf(c);
+  const centre = u < (fin >= 13 ? 0.1 : 0.05);
+  const side = centre ? 0 : u < 0.64 ? habit : -habit;
+  const high = rand(w) < 0.4;
+  let tx = side === 0 ? (rand(w) - 0.5) * 0.8 : side * (gw - 0.45 - rand(w) * 1.0);
+  let tz = centre ? 0.2 + rand(w) * 1.4 : high ? 1.45 + rand(w) * 0.75 : 0.1 + rand(w) * 0.45;
+  const e = at11(fin, 0.75, 0.42, 0.22) * skill(w).shot;
+  tx += (rand(w) * 2 - 1) * e; tz = Math.max(0.05, tz + (rand(w) * 2 - 1) * e * 0.6);
+  const v = c.ph.shotSpeed * (0.82 + rand(w) * 0.12);
+  const dx = tx - b.x, dy = -HALF_L - b.y, d = len(dx, dy) || 1;
+  const t = flightTime(d, v);
+  b.vx = (dx / d) * v; b.vy = (dy / d) * v; b.vz = (tz + 0.5 * GRAVITY * t * t) / t; b.spin = 0;
+  c.kickAnim = 0.28;
+}
+
+/** your free kick at goal (curled or driven), and the line it would take: what you'd strike with this power */
+function fkLaunch(sp: SetPiece, type: FkType, power: number) {
+  const p = sp.taker;
+  const ax = sp.aimX, ay = sp.aimY;
+  const pw = Math.min(power, 1.15);
+  if (type === 'driven') {
+    const v = p.ph.shotSpeed * (0.74 + 0.26 * Math.min(pw, 1));
+    return { vx: ax * v, vy: ay * v, vz: 0.6 + pw * 4.4, spin: 0, dip: 0 };
+  }
+  // curled: it bends back the way the goal is from the line you aimed (aim it straight and it barely bends)
+  const gx = -sp.x, gy = HALF_L - sp.y, gl = len(gx, gy) || 1;
+  const cross = (ax * gy - ay * gx) / gl; // > 0: the goal's to the left of your aim
+  const bend = clamp(Math.abs(cross) * 6, 0, 1);
+  // (struck to rise over a jumping wall 9 m away and dip under the bar: about half power from 22 m)
+  const v = 19 + pw * 7;
+  return { vx: ax * v, vy: ay * v, vz: 6.8 + pw * 3.3, spin: -Math.sign(cross) * 6.5 * p.ph.curlMul * bend, dip: 2.5 + pw * 2 };
+}
+
+/** the flight a free kick would take, as the game will fly it (the same air, curl and dip): dots for the line */
+function fkFlight(sp: SetPiece, type: FkType, power: number) {
+  const L = fkLaunch(sp, type, power);
+  let x = sp.x, y = sp.y, z = 0, vx = L.vx, vy = L.vy, vz = L.vz, spin = L.spin;
+  const pts: { x: number; y: number; z: number }[] = [];
+  for (let i = 1; i < 180; i++) {
+    const s2 = len(vx, vy);
+    if (s2 > 0.5 && spin !== 0) { const rx = vy / s2, ry = -vx / s2; vx += rx * spin * DT; vy += ry * spin * DT; }
+    vz -= GRAVITY * DT;
+    const dr = 1 - tuning.airDrag * DT; vx *= dr; vy *= dr;
+    spin *= 1 - tuning.spinDecayAir * DT;
+    x += vx * DT; y += vy * DT; z += vz * DT;
+    if (i * DT < 1.6) vz -= L.dip * DT;
+    if (z <= 0) { pts.push({ x, y, z: 0 }); break; }
+    if (i % 3 === 0) pts.push({ x, y, z });
+    if (y > HALF_L + 0.6 || Math.abs(x) > HALF_W) break;
+  }
+  return pts;
+}
+
+/** a lofted free kick to the man you're aiming at: the arc it would take */
+function crossFlight(w: World): { x: number; y: number; z: number }[] | null {
+  const t = pickPassTarget(w);
+  if (!t) return null;
+  const b = w.ball, pts: { x: number; y: number; z: number }[] = [];
+  const d = len(t.x - b.x, t.y - b.y), h = 2.5 + d * 0.07;
+  for (let i = 1; i <= 16; i++) { const f = i / 16; pts.push({ x: b.x + (t.x - b.x) * f, y: b.y + (t.y - b.y) * f, z: 4 * h * f * (1 - f) }); }
+  return pts;
+}
+
+/** your free kick: curl / driven at goal with a power bar and the dotted line; a cross to a man; short. True when it's handled */
+function ourFreeKick(w: World, sp: SetPiece, released: boolean): boolean {
+  const type = w.fkType;
+  if (type === 'short') { w.fkLine = null; return false; } // (the usual: tap a pass, hold a long ball)
+  if (type === 'cross') {
+    w.chargeKind = 'pass';
+    if (w.charging) {
+      w.charge += DT;
+      if (released || w.charge >= tuning.maxHold) {
+        // lofted, to the man you're aiming at (the length it needs)
+        const t = pickPassTarget(w);
+        const d = t ? len(t.x - w.ball.x, t.y - w.ball.y) : 30;
+        const ch = tuning.tapTime + 0.01 + clamp((d - 18) / 30, 0, 1) * (tuning.maxHold - tuning.tapTime - 0.01);
+        kick(w, 'pass', ch);
+        w.charging = false; w.fkLine = null;
+        endSetPiece(w);
+        return true;
+      }
+    }
+    if (Math.round(sp.t / DT) % 4 === 0) w.fkLine = crossFlight(w);
+    return true;
+  }
+  w.chargeKind = 'shot';
+  const power = w.charging ? w.charge / FK_FULL : 0.55;
+  if (w.charging) {
+    w.charge += DT;
+    // (a tap is still a pass to feet: the power bar is for a hold)
+    if (released && w.charge < tuning.tapTime) { kick(w, 'pass', w.charge); w.charging = false; w.fkLine = null; endSetPiece(w); return true; }
+    if (released || w.charge >= FK_FULL * 1.15) {
+      fkStrike(w, sp, type, Math.min(w.charge / FK_FULL, 1.15));
+      w.charging = false; w.fkLine = null;
+      endSetPiece(w);
+      return true;
+    }
+  }
+  if (Math.round(sp.t / DT) % 3 === 0) w.fkLine = fkFlight(sp, type, power);
+  if (sp.t > 10 && sp.t - DT <= 10) say(w, 'REF: TAKE IT!', 1.2);
+  if (sp.t > 14 && !w.charging) { fkStrike(w, sp, type, 0.55); w.fkLine = null; endSetPiece(w); }
+  return true;
+}
+
+/** strike it: the line you saw, give or take his finishing */
+function fkStrike(w: World, sp: SetPiece, type: FkType, power: number) {
+  const p = sp.taker, b = w.ball;
+  const L = fkLaunch(sp, type, power);
+  const q = Math.sqrt(p.ph.finishError / tuning.finishError);
+  const err = (0.012 + 0.02 * power * power) * q;
+  const v = len(L.vx, L.vy) || 1;
+  const r = turnDir(L.vx / v, L.vy / v, (rand(w) * 2 - 1) * err);
+  w.lastKick = 'shot'; w.passTarget = null; w.throughBall = false; w.loftedToYou = false;
+  w.kicker = p; w.kickerCool = 0.35;
+  b.vx = r.x * v; b.vy = r.y * v; b.vz = L.vz * (1 + (rand(w) * 2 - 1) * err * 2);
+  b.spin = L.spin; b.inFlightT = 0; b.struck = true;
+  w.fkDip = L.dip; w.fkDipT = L.dip ? 1.6 : 0;
+  w.kickId++; w.lastTouch = 'us';
+  w.kickDx = r.x; w.kickDy = r.y;
+  w.aftertouchT = tuning.aftertouchWindow; w.noTouchT = tuning.noTouchAfterKick;
+  w.shots++; w.events.push('shot');
+  p.kickAnim = 0.28;
+  w.keeper.react = w.keeper.ph.reaction; w.keeper.hasRead = false;
+}
+
+// ----- the shootout -----
+
+/** level after full time in a cup tie: penalties. Five each, then sudden death; you take yours and save theirs */
+export function startShootout(w: World) {
+  const order = (list: Player[]) => [...list].filter((p) => !w.sentOff.includes(p))
+    .sort((a, b) => (b.profile.attrs.finishing * 2 + b.profile.attrs.shotPower) - (a.profile.attrs.finishing * 2 + a.profile.attrs.shotPower));
+  w.phase = 'pens';
+  w.setPiece = null; w.restart = null; w.throwIn = null; w.resetT = 0; w.celebrate = null; w.penLive = 0;
+  w.shootout = { us: [], them: [], turn: rand(w) < 0.5 ? 'us' : 'them', live: false, t: 0, pause: 3, scored: false, saved: false, armed: false, order: { us: order(w.team), them: order(w.opp) }, winner: null,
+    keep: { shots: w.shots, oppShots: w.oppShots, saves: w.saves, homeSaves: w.homeSaves, catches: w.catches, claims: w.claims } };
+  w.events.push('whistle');
+  say(w, 'PENALTIES!', 3);
+  pensLineUp(w);
+}
+
+/** everyone not taking it waits in the centre circle; the keepers on their lines */
+function pensLineUp(w: World) {
+  w.team.forEach((p, i) => settle(p, -7 + (i % 6) * 2.8, 2 + Math.floor(i / 6) * 1.6, 0, -1));
+  w.opp.forEach((p, i) => settle(p, -7 + (i % 6) * 2.8, -2 - Math.floor(i / 6) * 1.6, 0, 1));
+  resetKeeper(w.keeper, 1);
+  if (w.homeKeeper) resetKeeper(w.homeKeeper, -1);
+  const b = w.ball;
+  b.x = 0; b.y = 0; b.z = 0; b.vx = b.vy = b.vz = 0; b.spin = 0; b.struck = false; b.inNet = false;
+}
+
+/** the next kick: this side's next taker on the spot */
+function nextPen(w: World) {
+  const so = w.shootout!;
+  const list = so.order[so.turn];
+  const n = (so.turn === 'us' ? so.us : so.them).length;
+  const taker = list[n % list.length];
+  pensLineUp(w);
+  const y = so.turn === 'us' ? HALF_L - 11 : -HALF_L + 11;
+  setupSetPiece(w, { kind: 'penalty', team: so.turn, x: 0, y });
+  const sp = w.setPiece!;
+  if (sp.taker !== taker) {
+    sp.taker = taker;
+    if (so.turn === 'them') w.penHabit = { name: taker.profile.name, side: habitOf(taker) };
+  }
+  settle(taker, sp.x - sp.aimX * 0.55, sp.y - sp.aimY * 0.55, sp.aimX, sp.aimY);
+  sp.spots.clear(); sp.marks.clear();
+  if (so.turn === 'us') w.player = taker;
+  so.armed = true; so.live = false; so.t = 0; so.scored = false; so.saved = false;
+}
+
+/** the shootout's referee (each step, before play): the kick decided, the score, the next one */
+function shootoutTick(w: World) {
+  const so = w.shootout;
+  if (!so || so.winner) return;
+  if (w.setPiece) return; // being taken
+  if (so.armed) { so.armed = false; so.live = true; so.t = 0; return; } // just struck
+  if (so.live) {
+    so.t += DT;
+    const b = w.ball;
+    const dir = so.turn === 'us' ? 1 : -1;
+    const k = so.turn === 'us' ? w.keeper : w.homeKeeper;
+    if (w.events.includes('save') || w.events.includes('hsave') || k?.holding) so.saved = true;
+    // (no rebounds in a shootout: saved, wide, over, back out or stopped is a miss)
+    const done = so.scored || so.t > 3.2 || !!k?.holding || (so.t > 0.3 && b.vy * dir < -0.5) || (so.t > 0.3 && len(b.vx, b.vy) < 0.6 && b.z < 0.15) ||
+      Math.abs(b.y) > HALF_L + 1 || Math.abs(b.x) > HALF_W;
+    if (!done || so.t < 0.25) return;
+    if (so.scored && so.t < 0.9) return; // (let it hit the net)
+    so.live = false;
+    (so.turn === 'us' ? so.us : so.them).push(so.scored);
+    const ours = so.turn === 'us';
+    say(w, so.scored ? (ours ? 'SCORED!' : `${w.oppShort} SCORE`) : so.saved ? (ours ? 'SAVED!' : 'YOU SAVED IT!') : 'MISSED!', 1.5);
+    if (!so.scored && !so.saved) w.events.push('out');
+    so.winner = shootoutWinner(so);
+    so.turn = ours ? 'them' : 'us';
+    so.pause = 1.8;
+    if (so.winner) {
+      Object.assign(w, so.keep);
+      const a = so.us.filter(Boolean).length, c = so.them.filter(Boolean).length;
+      w.phase = 'full';
+      w.events.push('whistle');
+      say(w, `${so.winner === 'us' ? 'TFC' : w.oppShort} WIN ${Math.max(a, c)}–${Math.min(a, c)} ON PENALTIES`, 1e6);
+    }
+    return;
+  }
+  so.pause -= DT;
+  if (so.pause <= 0) nextPen(w);
+}
+
+/** decided yet? (best of five, then sudden death) */
+export function shootoutWinner(so: { us: boolean[]; them: boolean[] }): Side | null {
+  const a = so.us.filter(Boolean).length, b = so.them.filter(Boolean).length;
+  const na = so.us.length, nb = so.them.length;
+  if (na <= 5 && nb <= 5) {
+    if (a + (5 - na) < b) return 'them';
+    if (b + (5 - nb) < a) return 'us';
+    if (na === 5 && nb === 5 && a !== b) return a > b ? 'us' : 'them';
+    return null;
+  }
+  if (na === nb && a !== b) return a > b ? 'us' : 'them';
+  return null;
+}
+
+/** between kicks and while one's in flight: nobody but the keepers moves */
+function shootoutLive(w: World) {
+  const so = w.shootout;
+  for (const p of [...w.team, ...w.opp]) {
+    p.vx = 0; p.vy = 0;
+    for (const k of ['kickAnim', 'touchAnim', 'volleyAnim', 'headerAnim', 'slideAnim', 'throwAnim'] as const) if (p[k] > 0) p[k] -= DT;
+  }
+  if (so?.live) {
+    stepKeeper(w, w.opp, false);
+    if (w.homeKeeper && !w.homeKeeper.holding) stepHomeKeeper(w);
+  }
+  integrateBall(w);
+  checkGoalAndOut(w);
 }
 
 /** after every step: the wall, the dip, the goal-kick area, and the first touch that ends the restrictions */
@@ -5354,10 +5788,14 @@ function setPieceAfter(w: World) {
     w.wallT -= DT;
     // the wall holds its ground (jumping) until the ball's gone past, then breaks up
     if (w.wallT > 0.7 && b.struck) w.wall.forEach((m, i) => { const at = w.wallAt?.[i]; if (at) { m.x = at.x; m.y = at.y; m.vx = 0; m.vy = 0; } });
-    for (const m of w.wall) {
+    for (let i = 0; i < w.wall.length; i++) {
+      const m = w.wall[i];
       const dx = b.x - m.x, dy = b.y - m.y;
-      // (the wall jumps as it's struck: a head and a jump reach about 2.3 m)
-      if (len(dx, dy) > 0.55 || b.z > 2.32 || !b.struck) continue;
+      // (a man who jumps as it's struck reaches about 2.3 m, but a ball along the floor goes under him;
+      //  one who stays down blocks up to his head)
+      const e = 1.3 - w.wallT; // (since it was struck: off the ground from about 0.12 s to 0.6 s)
+      const up = !!w.wallJump?.[i] && e > 0.12 && e < 0.62;
+      if (len(dx, dy) > 0.55 || b.z > (up ? 2.32 : 1.95) || (up && b.z < 0.28) || !b.struck) continue;
       if (b.vx * -dx + b.vy * -dy <= 0) continue; // moving away from him already
       const ours = w.team.includes(m);
       const v = rand(w);
@@ -5805,6 +6243,7 @@ export function restartMatch(w: World) {
   w.sentOff = [];
   for (const p of [...w.team, ...w.opp]) { p.yellow = false; p.fit = 1; }
   w.clock = 0; w.half = 1; w.phase = 'play'; w.breakT = 0; w.messageT = 0; w.addedMin = -1; w.stoppageMin = 0; w.penLive = 0;
+  w.shootout = null; w.penHist = []; w.penDive = null; w.penHabit = null; w.fkLine = null;
   for (const p of [...w.team, ...w.opp]) p.energy = p.ph.staminaSec;
   kickoff(w, 'us');
 }
@@ -7358,6 +7797,8 @@ function makeSub(w: World, side: Side, off: Player | 'gk', on: PlayerProfile) {
     ...off, num: on.shirt ?? off.num, slot: off.slot, fit: 1, profile: on, ph, energy: ph.staminaSec, turnHeat: 0,
     vx: 0, vy: 0, kickAnim: 0, touchAnim: 0, volleyAnim: 0, headerAnim: 0, throwHold: false, throwAnim: 0, why: 'on',
     tackleCool: 0, stunT: 0, slideAnim: 0, tried: -1, jockeyT: 0, yellow: false, containT: 0,
+    // (he's fresh: not the injured man's injury or limp)
+    downT: undefined, limpT: undefined,
   };
   // he comes on at the halfway line, on the near touchline (the benches are on your left)
   // (two on together come on a few metres apart)
