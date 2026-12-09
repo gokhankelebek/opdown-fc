@@ -18,7 +18,7 @@ let bytes = 0, maxBytes = 0, steps = 0, worst = 0, t0 = performance.now(), diffM
 const r = (v: number | undefined) => v ?? NaN;
 const pos = (w: World) => [r(w.ball.x), r(w.ball.y), r(w.ball.z), w.goals, w.against, r(w.clock), w.phase, r(w.keeper.x), r(w.homeKeeper?.x),
   ...w.team.flatMap((p) => [p.num, r(p.x), r(p.y), r(p.fx), r(p.runPhase)]), ...w.opp.flatMap((p) => [p.num, r(p.x), r(p.y), r(p.fx)])];
-const differ = (a: (number | string)[], b: (number | string)[]) => a.length !== b.length || a.some((v, i) => typeof v === 'number' ? !(Math.abs(v - (b[i] as number)) < 2e-4 || (Number.isNaN(v) && Number.isNaN(b[i]))) : v !== b[i]);
+const differ = (a: (number | string)[], b: (number | string)[]) => a.length !== b.length || a.some((v, i) => typeof v === 'number' ? !(Math.abs(v - (b[i] as number)) < 6e-3 || (Number.isNaN(v) && Number.isNaN(b[i]))) : v !== b[i]);
 let mismatch = 0;
 while (host.phase !== 'full' && steps < 60 * 600) {
   step(host, cpuInput(host, pilot)); steps++;

@@ -689,6 +689,24 @@ When the final whistle goes, a stats screen opens; **Space** / **KICK** (or its 
 
 xG uses a simple angle-and-distance model: about 0.6 from the six-yard box, 0.15–0.2 from the penalty spot, under 0.1 from the edge of the box; headers count about 60%, penalties 0.76. The stats only watch the match, so they never change how it plays. `npm run stats` plays 8 matches and checks the sheet adds up (goals, shots, passes, possession, scorers, ratings, every shot has a result).
 
+## Online: an unsteady line (`npm run netsmooth`, `npm run netsync`)
+
+- **Less on the wire.** The host sends about 30 pictures a second (not 60), each with only what
+  changed: positions and facing to the centimetre, speeds to 0.1 m/s, field names as short codes
+  (sent once), and the computer players' planning, fitness and the stats only every 12 steps.
+  About 1.7 KB a picture, roughly 55 KB/s (was 3.7 KB, 60 a second: 220 KB/s).
+- **Never far ahead.** The guest says which picture he's had; the host stays at most 8 pictures
+  (about a quarter of a second) ahead and skips sends when the line is backed up (the next one
+  carries every change). Before, up to half a megabyte could queue: seconds of lag on weak Wi-Fi.
+- **Smoothed on the guest's side.** Pictures are kept a moment and played out evenly by the
+  host's clock instead of the moment they land; how long follows how unsteady the line has been
+  (20–200 ms). Between pictures everyone keeps moving at their speed. On a made-up line with
+  stalls of up to 120 ms: the biggest jump on screen goes from 165 ms to 33 ms, for about 90 ms
+  more delay.
+- **The chip shows the line:** round trip, **direct** or **relay** (through PeerJS's free relay
+  server: slow; on the same Wi-Fi it should say direct), and on the guest's side the smoothing
+  (+40 ms). ⚠ when pictures keep arriving too late.
+
 ## Picking your opponent
 
 For a single match (**QUICK MATCH**), **OPPONENT** on the title screen picks the club: any of

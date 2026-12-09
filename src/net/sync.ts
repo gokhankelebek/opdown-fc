@@ -15,7 +15,19 @@ type Wire = Prim | { r: number } | { u: 1 } | { n: string };
 /** one object's changes: id, kind (o object, a array, m map), the changed fields (a map: all its
  *  entries, as "0", "1"... pairs [key, value]), and for arrays the length */
 export type ObjPatch = [id: number, kind: 'o' | 'a' | 'm', fields: Record<string, Wire | [Wire, Wire]>, length?: number];
-export interface Patch { o: ObjPatch[]; live?: number[] }
+/** k: new field names this patch introduces (name → short code), used from then on instead of the name */
+export interface Patch { o: ObjPatch[]; live?: number[]; k?: Record<string, string> }
+
+/**
+ * Fields the guest's screen hardly needs to the step: the computer players' planning, fitness,
+ * running tallies. Still sent, but at most every SLOW_EVERY steps (so he has them, a moment late).
+ * Maps (the match stats) likewise.
+ */
+const SLOW = new Set(['energy', 'fit', 'turnHeat', 'runDx', 'runDy', 'tgtX', 'tgtY', 'prevBallDist', 'prevBallX', 'prevBallY',
+  'rolesT', 'lineSum', 'oppBoxJobs', 'possUs', 'possThem', 'poss', 'oppPassT', 'ourPassT', 'dist', 'sprintT', 'stamina']);
+const SLOW_EVERY = 12;
+/** how finely the busiest numbers go (per field): positions and facing to the centimetre/hundredth, speeds to 0.1 m/s */
+const PREC: Record<string, number> = { x: 100, y: 100, fx: 100, fy: 100, runPhase: 100, lean: 100, vx: 10, vy: 10 };
 
 const skip = (v: unknown) => v instanceof Set || v instanceof WeakMap || v instanceof WeakSet || typeof v === 'function';
 
@@ -35,6 +47,14 @@ export class SyncHost {
   /** what the guest has now, per object */
   private shadow = new Map<number, Record<string, Wire>>();
   private steps = 0;
+  /** field name → short code (sent once, in the patch that first uses it) */
+  private keys = new Map<string, string>();
+  private newKeys: Record<string, string> | null = null;
+  private key(k: string) {
+    let c = this.keys.get(k);
+    if (c === undefined) { c = (this.keys.size).toString(36); this.keys.set(k, c); (this.newKeys ??= {})[k] = c; }
+    return c;
+  }
 
   constructor(private root: object) { this.ids.set(root, 0); }
 
@@ -44,11 +64,11 @@ export class SyncHost {
     return n;
   }
 
-  private enc(v: unknown, found: object[]): Wire | undefined {
+  private enc(v: unknown, found: object[], k = ''): Wire | undefined {
     if (v === undefined) return { u: 1 };
     if (v === null || typeof v === 'string' || typeof v === 'boolean') return v as Prim;
-    // (four decimal places: a tenth of a millimetre on the pitch is plenty for the picture)
-    if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : { n: String(v) };
+    // (three decimal places: a millimetre on the pitch is plenty for the picture)
+    if (typeof v === 'number') { const q = PREC[k] ?? 1e3; return Number.isFinite(v) ? Math.round(v * q) / q : { n: String(v) }; }
     if (typeof v === 'object') {
       if (skip(v)) return undefined;
       found.push(v as object);
@@ -60,6 +80,8 @@ export class SyncHost {
   /** everything that changed since the last call (the first call: everything) */
   diff(): Patch {
     const out: ObjPatch[] = [];
+    const slowNow = ++this.steps % SLOW_EVERY === 0;
+    this.newKeys = null;
     const seen = new Set<object>();
     const queue: object[] = [this.root];
     const live: number[] = [];
@@ -81,8 +103,8 @@ export class SyncHost {
         }
         const sig = JSON.stringify(entries);
         const prev = this.shadow.get(id) as unknown as { sig?: string } | undefined;
-        if (!prev || prev.sig !== sig) out.push([id, 'm', entries]);
-        this.shadow.set(id, { sig } as unknown as Record<string, Wire>);
+        // (a changed map waits for the next slow step, unless it's new)
+        if (!prev || (prev.sig !== sig && slowNow)) { out.push([id, 'm', entries]); this.shadow.set(id, { sig } as unknown as Record<string, Wire>); }
         for (const f of found) if (!seen.has(f)) queue.push(f);
         continue;
       }
@@ -95,13 +117,15 @@ export class SyncHost {
       for (const k of Object.keys(o)) {
         // (a player's physics are rebuilt from his profile every step: the guest does that itself)
         if (k === 'ph' && !isArr) continue;
-        const wv = this.enc((o as Record<string, unknown>)[k], found);
+        const wv = this.enc((o as Record<string, unknown>)[k], found, isArr ? '' : k);
         if (wv === undefined) continue;
+        // (a slow field that changed keeps the guest's old value until the next slow step)
+        if (prev && k in prev && !slowNow && !isArr && SLOW.has(k) && typeof wv === 'number') { cur[k] = prev[k]; continue; }
         cur[k] = wv;
-        if (!prev || !same(prev[k], wv)) { fields[k] = wv; changed = true; }
+        if (!prev || !same(prev[k], wv)) { fields[isArr ? k : this.key(k)] = wv; changed = true; }
       }
       // a field that's gone (deleted, or an array that got shorter)
-      if (prev && !isArr) for (const k of Object.keys(prev)) if (!(k in cur)) { fields[k] = { u: 1 }; changed = true; }
+      if (prev && !isArr) for (const k of Object.keys(prev)) if (!(k in cur)) { fields[this.key(k)] = { u: 1 }; changed = true; }
       const length = isArr ? (o as unknown[]).length : undefined;
       if (isArr && prev && (prev as { length?: Wire }).length !== length) changed = true;
       if (isArr) cur.length = length!;
@@ -111,7 +135,8 @@ export class SyncHost {
     }
     // now and then: which objects still exist (so the guest can forget the rest)
     const p: Patch = { o: out };
-    if (++this.steps % 300 === 0) {
+    if (this.newKeys) p.k = this.newKeys;
+    if (this.steps % 300 === 0) {
       p.live = live;
       const keep = new Set(live);
       for (const id of this.shadow.keys()) if (!keep.has(id)) this.shadow.delete(id);
@@ -120,7 +145,7 @@ export class SyncHost {
   }
 
   /** start again from nothing (a guest has just (re)connected): the next diff is everything */
-  reset() { this.shadow.clear(); }
+  reset() { this.shadow.clear(); this.keys.clear(); }
 }
 
 const REUSE = new Set(['ball', 'keeper', 'homeKeeper']);
@@ -128,6 +153,8 @@ const REUSE = new Set(['ball', 'keeper', 'homeKeeper']);
 export class SyncGuest {
   private objs = new Map<number, object>();
   private first = true;
+  /** short code → field name */
+  private names = new Map<string, string>();
 
   constructor(root: object) { this.objs.set(0, root); }
 
@@ -160,6 +187,7 @@ export class SyncGuest {
   each(fn: (o: object) => void) { for (const o of this.objs.values()) fn(o); }
 
   apply(p: Patch) {
+    if (p.k) for (const [name, c] of Object.entries(p.k)) this.names.set(c, name);
     const kinds = new Map<number, 'o' | 'a' | 'm'>();
     for (const [id, kind] of p.o) kinds.set(id, kind);
     // parents before children: the first picture is walked from the world downwards, so the
@@ -173,8 +201,9 @@ export class SyncGuest {
         continue;
       }
       const o = this.obj(id, kind) as Record<string, unknown>;
-      for (const k of Object.keys(fields)) {
-        const v = this.dec(fields[k] as Wire, o, k, kinds);
+      for (const c of Object.keys(fields)) {
+        const k = kind === 'a' ? c : this.names.get(c) ?? c;
+        const v = this.dec(fields[c] as Wire, o, k, kinds);
         if (v === undefined && !Array.isArray(o)) delete o[k];
         else o[k] = v;
       }

@@ -8,6 +8,7 @@ import { cpuInput, newAutopilot } from './sim/autopilot';
 import { Recorder, capture, apply, type Snap } from './replay';
 import { PlayMenu, type Mode } from './playMenu';
 import { CupView } from './cupView';
+import { Coast, Playout } from './net/playout';
 import { loadCup, ourOpponent, ourTie, recordOurs, ROUND_NAMES, saveCup, shootout, type MatchReport } from './cup';
 import { CLUBS, clubById, ROVERS } from './sim/clubs';
 import { MainMenu, loadSettings, recordResult, saveSettings, type MatchSettings } from './mainMenu';
@@ -285,15 +286,19 @@ hud.onCpuToggle = toggleCpu;
 const shownSubs = new WeakSet<object>();
 /** when the final whistle went (so a held button doesn't skip straight past the stats) */
 let fullAt = -1;
+/** when the host last sent (ms): about 30 pictures a second is plenty, the guest smooths between them */
+let sentAt = 0;
 function frame(now: number) {
-  lastEvents = [];
   frameInner(now);
-  // online, hosting: what changed this frame goes to the other computer
-  if (mode === 'host' && hostNet?.canSend()) {
+  // online, hosting: what changed since the last send goes to the other computer (the sounds of
+  // every step in between with it); not while the line is still busy with earlier ones
+  if (mode === 'host' && hostNet?.canSend() && now - sentAt >= 30) {
+    sentAt = now;
     // (what player 2 is waiting for, if anything: he sees it on his screen)
     const wait = mainMenu.open ? 'Waiting for the host to start the match' : hud.team.open ? 'The host is picking his team' : world.match && world.phase === 'full' ? 'Full time: either of you presses the button for a rematch' : '';
-    hostNet.send({ p: hostSync.diff(), ev: lastEvents, m: { shot: scene.shot, introT: intro, replay: !!replay, look: [scene.time, scene.weather], wait, rtt: 0 } });
-  }
+    hostNet.send({ p: hostSync.diff(), ev: lastEvents, h: now, m: { shot: scene.shot, introT: intro, replay: !!replay, look: [scene.time, scene.weather], wait, rtt: 0 } });
+    lastEvents = [];
+  } else if (mode !== 'host' || !hostNet?.connected || lastEvents.length > 400) lastEvents = [];
 }
 let awayShown = -1;
 function frameInner(now: number) {
@@ -593,8 +598,10 @@ function showNet(text: string, sub = '', secs = 0) {
 setInterval(() => {
   if (netNoteT && performance.now() > netNoteT) showNet('');
   const ms = (r: number) => (r ? ` · ${r} ms` : '');
-  if (mode === 'host' && hostNet) hud.setPlayers(hostNet.connected ? `👥 Online${ms(Math.round(hostNet.rtt))}${hostNet.shaky ? ' ⚠' : ''}` : `👥 ${hostNet.code}`);
-  if (mode === 'guest' && guestNet) hud.setPlayers(guestNet.connected ? `👥 Rovers${ms(guestNet.rtt)}` : '👥 Reconnecting');
+  // (the line: round trip, direct or through a relay, and on the guest's side how much smoothing it needs)
+  const via = (r: string) => (r ? ` · ${r}` : '');
+  if (mode === 'host' && hostNet) hud.setPlayers(hostNet.connected ? `👥 Online${ms(Math.round(hostNet.rtt))}${via(hostNet.route)}${hostNet.shaky ? ' ⚠' : ''}` : `👥 ${hostNet.code}`);
+  if (mode === 'guest' && guestNet) hud.setPlayers(guestNet.connected ? `👥 Rovers${ms(guestNet.rtt)}${via(guestNet.route)} · +${Math.round(playout.delay)} ms${playout.late > 0.3 ? ' ⚠' : ''}` : '👥 Reconnecting');
 }, 500);
 
 // a join link (…?join=CODE): straight into that match
@@ -612,13 +619,18 @@ setInterval(() => {
 
 /** online, on the other player's computer: send the stick, draw the host's match */
 let guestLook = '';
+const playout = new Playout(), coast = new Coast();
 function guestFrame(dt: number) {
   const i = turnStick(input.read(), scene.photoMode === 0 ? scene.camYaw : 0);
   guestNet!.send({ x: i.x, y: i.y, b: i.button });
   const events: string[] = [];
   const goalsBefore = world.goals, againstBefore = world.against;
   let meta: HostMsg['m'] | null = null;
-  for (const msg of guestNet!.inbox.splice(0)) {
+  // (an unsteady line: the pictures are played out evenly, a moment late, and everyone keeps
+  //  moving between them)
+  const due = playout.take(guestNet!.inbox);
+  if (due.length) coast.restore();
+  for (const msg of due) {
     guestSync!.apply(msg.p);
     guestSync!.each((o) => { const p = o as { profile?: Parameters<typeof physicsFor>[0]; ph?: unknown }; if (p.profile && (p.profile as { attrs?: unknown }).attrs && !p.ph) p.ph = physicsFor(p.profile); });
     // the sounds: each step's events as they happened
@@ -629,6 +641,8 @@ function guestFrame(dt: number) {
     events.push(...msg.ev);
     meta = msg.m;
   }
+  const movers = () => [world.ball, world.keeper, world.homeKeeper, ...world.team, ...world.opp] as unknown as Parameters<Coast['mark']>[0];
+  if (due.length) coast.mark(movers()); else coast.coast();
   if (meta) {
     // what we're waiting for (the host's menu, his team sheet, the rematch)
     if (guestNet?.connected) {
@@ -651,7 +665,7 @@ function guestFrame(dt: number) {
 }
 
 // handy for debugging in the browser console
-Object.assign(window as unknown as Record<string, unknown>, { world, tuning, scene, step, audio, net: { get host() { return hostNet; }, get guest() { return guestNet; }, get mode() { return mode; } } });
+Object.assign(window as unknown as Record<string, unknown>, { world, tuning, scene, step, audio, net: { get host() { return hostNet; }, get guest() { return guestNet; }, get mode() { return mode; }, playout }  });
 
 // ---- sound chip ----
 hud.onSoundTap = () => audio.toggle();

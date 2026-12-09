@@ -24,12 +24,36 @@ function receiver(fn: (m: unknown) => void) {
     if (d[0] === 'E') { const s = buf; buf = ''; try { fn(JSON.parse(s)); } catch { /* a broken message: skip it */ } }
   };
 }
+/**
+ * How the two computers are joined: 'direct' (straight to each other, on the same Wi-Fi or across
+ * the internet) or 'relay' (through PeerJS's free relay server, slower). '' until known.
+ */
+async function routeOf(c: DataConnection | null): Promise<string> {
+  const pc = (c as unknown as { peerConnection?: RTCPeerConnection })?.peerConnection;
+  if (!pc) return '';
+  try {
+    const st = await pc.getStats();
+    let pair: { localCandidateId?: string; remoteCandidateId?: string } | undefined;
+    st.forEach((r) => { if (r.type === 'transport' && r.selectedCandidatePairId) pair = st.get(r.selectedCandidatePairId); });
+    if (!pair) st.forEach((r) => { if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
+    if (!pair) return '';
+    const types = [st.get(pair.localCandidateId!)?.candidateType, st.get(pair.remoteCandidateId!)?.candidateType];
+    return types.includes('relay') ? 'relay' : 'direct';
+  } catch { return ''; }
+}
+
 // (no 0/O, 1/I/L: read out over the phone)
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 /** what the host sends each frame: the changes, the sounds' events, and what the screen is showing */
 export interface HostMsg {
   p: Patch; ev: string[];
+  /** the host's clock when it was sent (ms): the guest plays them out evenly by it */
+  h?: number;
+  /** (guest side) when it arrived */
+  at?: number;
+  /** its number: the guest says which he's had, so the host never gets far ahead of him */
+  s?: number;
   m: {
     shot: string; introT: number; replay: boolean; look: [string, string];
     /** what the guest is waiting for, if anything ('' = playing) */
@@ -41,7 +65,7 @@ export interface HostMsg {
   };
 }
 /** what the guest sends: his stick and button (and the host's clock sent back) */
-export interface GuestMsg { x: number; y: number; b: boolean; e?: number }
+export interface GuestMsg { x: number; y: number; b: boolean; e?: number; /** the last picture he's had */ a?: number }
 
 async function makePeer(id?: string): Promise<PeerT> {
   const { Peer } = await import('peerjs');
@@ -75,6 +99,12 @@ export class OnlineHost {
   /** when we last heard from the guest (he sends 60 times a second) */
   private heard = 0;
   private pingAt = 0;
+  /** 'direct' or 'relay' (see routeOf) */
+  route = '';
+  /** pictures sent, and the last one the guest says he's had */
+  private sent = 0;
+  private acked = 0;
+  private routeAt = 0;
   /** a guest has just arrived (or come back): send him everything */
   onJoin: () => void = () => {};
   onStatus: (text: string, connected: boolean) => void = () => {};
@@ -107,12 +137,13 @@ export class OnlineHost {
       if (this.conn?.open && performance.now() - this.heard < 1500) { c.on('open', () => { sendText(c, { full: true }); setTimeout(() => c.close(), 500); }); return; }
       if (this.conn) { const old = this.conn; this.conn = null; try { old.close(); } catch { /* gone */ } }
       this.conn = c;
-      c.on('open', () => { this.heard = performance.now(); this.onStatus('Player 2 is in: he plays Rovers', true); this.onJoin(); });
+      c.on('open', () => { this.heard = performance.now(); this.sent = 0; this.acked = 0; this.onStatus('Player 2 is in: he plays Rovers', true); this.onJoin(); });
       c.on('data', receiver((d) => {
         const m = d as GuestMsg;
         const now = performance.now();
         this.heard = now;
         if (m.e) { const r = now - m.e; this.rtt = this.rtt ? this.rtt * 0.7 + r * 0.3 : r; }
+        if (m.a !== undefined && m.a <= this.sent) this.acked = Math.max(this.acked, m.a);
         this.latest = m;
         if (m.b) this.pressed = true;
       }));
@@ -134,13 +165,17 @@ export class OnlineHost {
   /** not too much queued up on a slow line: otherwise wait (the next send carries every change) */
   canSend() {
     const dc = (this.conn as unknown as { dataChannel?: RTCDataChannel })?.dataChannel;
-    return this.connected && (!dc || dc.bufferedAmount < 512 * 1024);
+    // never more than a few pictures ahead of what he's had (about a quarter of a second): queuing
+    // more on a slow line only adds delay, and the next one carries every change anyway
+    return this.connected && this.sent - this.acked <= 8 && (!dc || dc.bufferedAmount < 512 * 1024);
   }
   send(m: HostMsg) {
     if (!this.connected) return;
     const now = performance.now();
     if (now - this.pingAt > 500) { this.pingAt = now; m.m.ping = now; }
+    if (now - this.routeAt > 3000) { this.routeAt = now; void routeOf(this.conn).then((r) => { this.route = r; }); }
     m.m.rtt = Math.round(this.rtt);
+    m.s = ++this.sent;
     sendText(this.conn!, m);
   }
   stop() { this.conn?.close(); this.peer?.destroy(); this.conn = null; this.peer = null; }
@@ -180,6 +215,8 @@ export class OnlineGuest {
         const m = d as HostMsg;
         if (m.m?.ping) this.echo = m.m.ping;
         if (m.m) this.rtt = m.m.rtt;
+        if (m.s) this.got = m.s;
+        m.at = performance.now();
         this.inbox.push(m);
       }));
       c.on('close', () => { if (this.conn === c) { this.conn = null; void this.retry(); } });
@@ -219,9 +256,16 @@ export class OnlineGuest {
     if (!this.stopped) this.onStatus('The host has gone: the match is over', false);
   }
 
+  route = '';
+  private routeAt = 0;
+  /** the last picture's number */
+  private got = 0;
   send(m: GuestMsg) {
     if (!this.connected) return;
+    const now = performance.now();
+    if (now - this.routeAt > 3000) { this.routeAt = now; void routeOf(this.conn).then((r) => { this.route = r; }); }
     if (this.echo) { m.e = this.echo; this.echo = 0; }
+    m.a = this.got;
     sendText(this.conn!, m);
   }
   stop() { this.stopped = true; this.conn?.close(); this.peer?.destroy(); this.conn = null; this.peer = null; }
