@@ -158,6 +158,10 @@ export class GameScene {
   private keeper: PlayerModel;
   private ball: THREE.Mesh;
   private ring: THREE.Mesh;
+  /** who your switch button would give you: a faint broken ring under him */
+  private nextMark: THREE.Mesh;
+  /** a high ball: where it'll come down */
+  private dropMark: THREE.Mesh;
   /** player 2's man (two players): a light blue ring */
   private ring2: THREE.Mesh;
   private trail: THREE.Line;
@@ -327,6 +331,24 @@ export class GameScene {
     this.ring2.rotation.x = -Math.PI / 2;
     this.ring2.visible = false;
     this.scene.add(this.ring2);
+    // the next man (broken ring, faint) and where a high ball lands (a white ring with a dot)
+    const segs = new THREE.BufferGeometry();
+    {
+      const parts: THREE.BufferGeometry[] = [];
+      for (let i = 0; i < 6; i++) parts.push(new THREE.RingGeometry(0.44, 0.51, 8, 1, (i / 6) * Math.PI * 2, (Math.PI * 2) / 6 * 0.6));
+      const pos: number[] = [];
+      for (const g of parts) { const gi = g.toNonIndexed(); pos.push(...(gi.getAttribute('position').array as Float32Array)); }
+      segs.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    }
+    this.nextMark = new THREE.Mesh(segs, new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }));
+    this.nextMark.rotation.x = -Math.PI / 2;
+    this.nextMark.visible = false;
+    this.scene.add(this.nextMark);
+    this.dropMark = new THREE.Mesh(new THREE.RingGeometry(0.7, 0.8, 36), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false }));
+    this.dropMark.add(new THREE.Mesh(new THREE.CircleGeometry(0.14, 16), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false })));
+    this.dropMark.rotation.x = -Math.PI / 2;
+    this.dropMark.visible = false;
+    this.scene.add(this.dropMark);
     // which way he's facing: a small arrowhead just outside the ring
     const arrow = new THREE.Shape();
     arrow.moveTo(0, 0.86); arrow.lineTo(-0.2, 0.6); arrow.lineTo(0, 0.67); arrow.lineTo(0.2, 0.6); arrow.closePath();
@@ -908,6 +930,13 @@ export class GameScene {
     this.facing.position.set(ringAt.x, 0.022, -ringAt.y);
     this.facing.rotation.set(-Math.PI / 2, Math.atan2(-ringAt.fx, ringAt.fy), 0);
     (this.facing.material as THREE.MeshBasicMaterial).color.set(ringCol);
+    // the man a switch would give you, and where a high ball comes down
+    const nm = this.shot === 'live' && !w.setPiece && !w.throwIn ? w.nextMan : null;
+    this.nextMark.visible = !!nm && nm !== p;
+    if (nm) { this.nextMark.position.set(nm.x, 0.019, -nm.y); this.nextMark.rotation.z = this.clock * 0.8; this.nextMark.scale.setScalar(rs); }
+    const da = this.shot === 'live' ? w.dropAt : null;
+    this.dropMark.visible = !!da;
+    if (da) { this.dropMark.position.set(da.x, 0.023, -da.y); this.dropMark.scale.setScalar(1 + Math.sin(this.clock * 10) * 0.06); }
     // your throw-in: the marker shows who you're aiming at
     const tgt = w.throwIn && w.throwIn.team === 'us' ? w.throwIn.aim : w.passTarget;
     this.targetMarker.visible = !!tgt && (b.struck || !!w.throwIn);

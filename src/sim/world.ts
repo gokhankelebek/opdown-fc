@@ -238,6 +238,16 @@ export interface World {
   /** stick direction at the moment of the kick (aftertouch on passes is measured from this) */
   kickStickX: number; kickStickY: number;
   switchCool: number;
+  /** who your switch button would put you on now (the marker over his head) */
+  nextMan: Player | null;
+  /** a high ball: where it'll come down (the marker on the grass) */
+  dropAt: { x: number; y: number } | null;
+  /** your switch presses in a row: the order they go down, and where you've got to */
+  switchCycle: { list: Player[]; i: number; t: number } | null;
+  /** how long you've been steering the man you're on (seconds), for the switch to respect */
+  steerT: number;
+  /** the man the game last took you off, and when (it won't hand him straight back on a whim) */
+  leftMan?: { p: Player; t: number };
   /** who kicked it last, and for how long he can't touch it again */
   kicker: Player | null;
   kickerCool: number;
@@ -534,7 +544,7 @@ export function createWorld(opts: { neutral?: boolean; opponents?: boolean; matc
     team: [],
     player: null as unknown as Player,
     passTarget: null, passAimX: 0, passAimY: 0, lastKick: null,
-    kickStickX: 0, kickStickY: 0, switchCool: 0, pressBuffer: 0, loftedToYou: false, volleys: 0, oppVolleys: 0, celebrate: null, fouled: null, offsideCall: null, prevBallX: 0, prevBallY: 0,
+    kickStickX: 0, kickStickY: 0, switchCool: 0, nextMan: null, dropAt: null, switchCycle: null, steerT: 0, pressBuffer: 0, loftedToYou: false, volleys: 0, oppVolleys: 0, celebrate: null, fouled: null, offsideCall: null, prevBallX: 0, prevBallY: 0,
     kicker: null, kickerCool: 0, penShotT: 0, prevBallDist: 99,
     passes: 0, passesDone: 0,
     keeper: { profile: null as unknown as PlayerProfile, ph: null as unknown as Phys, x: 0, y: HALF_L - 0.8, fx: 0, fy: -1, holding: false, holdT: 0, lean: 0, runPhase: 0, react: 0, dive: 0, diveT: 0, diveX: 0, recoverT: 0, parryCool: 0, readX: 0, hasRead: false, rushing: false },
@@ -1434,7 +1444,7 @@ export function cutOffTime(t: Player, c: Player, goalY: number) {
 }
 
 /** the man to put you on when they have the ball (or are passing it): whoever can get in the way soonest */
-function defensivePick(w: World): { best: Player; cur: number; bestT: number } | null {
+function defensivePick(w: World, path?: PathPoint[]): { best: Player; cur: number; bestT: number } | null {
   const b = w.ball;
   const ok = (t: Player) => t !== w.throwBan && t.stunT <= 0;
   let score: ((t: Player) => number) | null = null;
@@ -1447,11 +1457,18 @@ function defensivePick(w: World): { best: Player; cur: number; bestT: number } |
     const arrive = len(r.x - b.x, r.y - b.y) / sp;
     score = (t) => {
       const ts = topSpeed(t);
-      // cut it out on the way...
+      // cut it out on the way (where it really goes: a ball over his head can't be cut out)...
       let best = Infinity;
-      for (let s = 0.1; s <= Math.min(arrive, 2.5); s += 0.1) {
-        const px = b.x + b.vx * s, py = b.y + b.vy * s;
-        if (len(px - t.x, py - t.y) / ts <= s) { best = s; break; }
+      if (path) {
+        for (const q of path) {
+          if (q.t < 0.1 || q.t > Math.min(arrive, 2.5)) continue;
+          if (q.z < 1.9 && len(q.x - t.x, q.y - t.y) / ts <= q.t) { best = q.t; break; }
+        }
+      } else {
+        for (let s = 0.1; s <= Math.min(arrive, 2.5); s += 0.1) {
+          const px = b.x + b.vx * s, py = b.y + b.vy * s;
+          if (len(px - t.x, py - t.y) / ts <= s) { best = s; break; }
+        }
       }
       // ...or be on him (his goal side) as it comes
       const meet = len(r.x - t.x, r.y - 1.2 - t.y) / ts + (t.y > r.y + 0.5 ? 1 : 0);
@@ -1469,69 +1486,175 @@ function defensivePick(w: World): { best: Player; cur: number; bestT: number } |
   return { best, cur, bestT };
 }
 
-/** No one has it: hand control to whoever can get to the ball first (with a little stickiness). */
-function autoSwitch(w: World) {
+// ---------------------------------------------------------------------------------------------
+// Who you're on. The ball's path is worked out the way the game will move it (in the air, the
+// bounce, the roll and the slowing down), and each man's time to it is how soon he can be where it
+// is at a height he can play (feet, or a header), allowing for which way he's running now. Control
+// goes to whoever gets there first, but not while you're steering your man onto it and he's
+// still in it; a pass in the air to a man who can't get there goes to the one who can.
+// ---------------------------------------------------------------------------------------------
+
+export interface PathPoint { x: number; y: number; z: number; t: number }
+
+/** the ball's next few seconds, nobody touching it: a point every 0.1 s */
+export function ballPath(b: Ball, secs = 3): PathPoint[] {
+  let x = b.x, y = b.y, z = b.z, vx = b.vx, vy = b.vy, vz = b.vz, spin = b.spin;
+  const pts: PathPoint[] = [{ x, y, z, t: 0 }];
+  const n = Math.round(secs / DT);
+  for (let i = 1; i <= n; i++) {
+    const sp = len(vx, vy);
+    if (sp > 0.5 && spin !== 0) { const rx = vy / sp, ry = -vx / sp; vx += rx * spin * DT; vy += ry * spin * DT; }
+    if (z > 0 || vz > 0) {
+      vz -= GRAVITY * DT;
+      const d = 1 - tuning.airDrag * DT; vx *= d; vy *= d;
+      spin *= 1 - tuning.spinDecayAir * DT;
+    } else {
+      spin *= Math.max(0, 1 - tuning.spinDecayGround * DT);
+      const s2 = len(vx, vy);
+      if (s2 > 0) { const ns = Math.max(0, s2 - tuning.groundFriction * DT); vx *= ns / s2; vy *= ns / s2; }
+    }
+    x += vx * DT; y += vy * DT; z += vz * DT;
+    if (z < 0) { z = 0; vz = vz < -1.2 ? -vz * tuning.bounce : 0; }
+    if (i % 6 === 0) pts.push({ x, y, z, t: i * DT });
+    if (Math.abs(x) > HALF_W + 2 || Math.abs(y) > HALF_L + 2) break; // (out of play)
+    if (z === 0 && vz === 0 && len(vx, vy) < 0.05) { pts.push({ x, y, z, t: i * DT }); break; }
+  }
+  return pts;
+}
+
+/** how many seconds before he's on it: the first moment on its path he can be where it is, at a
+ *  height he can play. (He has to turn if he's running the other way, and get going if he's standing.) */
+export function interceptTime(p: Player, path: PathPoint[]) {
+  const ts = topSpeed(p);
+  const v = len(p.vx, p.vy);
+  const reach = p.ph.dribbleRange + 0.25;
+  const playable = 1.9; // (a header: anything higher goes over him)
+  for (const q of path) {
+    if (q.z > playable) continue;
+    const dx = q.x - p.x, dy = q.y - p.y, d = len(dx, dy);
+    if (d <= reach) return q.t;
+    // running the other way costs a turn; standing still costs getting going
+    const along = v > 0.5 ? (p.vx * dx + p.vy * dy) / (v * d) : 0;
+    const turn = v > 0.5 ? (1 - along) * 0.22 * (v / ts) : 0.18;
+    if ((d - reach) / ts + turn <= q.t) return q.t;
+  }
+  // (it's stopped, or still going at the end of the look-ahead: the time to where it'll be)
+  const last = path[path.length - 1];
+  const dx = last.x - p.x, dy = last.y - p.y, d = len(dx, dy) || 1;
+  const along = v > 0.5 ? (p.vx * dx + p.vy * dy) / (v * d) : 0;
+  const turn = v > 0.5 ? (1 - along) * 0.22 * (v / ts) : 0.18;
+  return Math.max(last.t, Math.max(0, d - reach) / ts + turn);
+}
+
+/** where a ball in the air will come down (the first point of its path back under head height) */
+function dropOf(path: PathPoint[]) {
+  for (const q of path) if (q.t > 0 && q.z < 1.9) return { x: q.x, y: q.y };
+  return null;
+}
+
+/** your men in the order your switch button takes them: best placed first */
+function switchOrder(w: World, path: PathPoint[]): Player[] {
+  const d = w.oppCarrier && w.opp.includes(w.oppCarrier) ? w.oppCarrier : null;
+  const ok = (t: Player) => t !== w.throwBan && t.stunT <= 0;
+  const score = (t: Player) => (d ? cutOffTime(t, d, -HALF_L) : interceptTime(t, path));
+  return w.team.filter(ok).map((t) => ({ t, s: score(t) })).sort((a, b2) => a.s - b2.s).map((e) => e.t);
+}
+
+/** put you on t (the game's choice, not your button): remembers who you came off */
+function autoTo(w: World, t: Player, cool: number) {
+  w.leftMan = { p: w.player, t: w.t };
+  w.player = t; w.switchCool = cool; w.events.push('switch');
+}
+/** going straight back to the man it just took you off needs a clearer reason */
+const backAgain = (w: World, t: Player) => (w.leftMan && w.leftMan.p === t && w.t - w.leftMan.t < 1.0 ? 0.25 : 0);
+
+/** No one has it (or they have it): hand control to whoever can get to it first, with judgement */
+function autoSwitch(w: World, input: InputState) {
+  const b = w.ball;
+  const p = w.player;
+  // are you steering him? (how long, and which way)
+  const il = len(input.x, input.y);
+  w.steerT = il > 0.3 ? w.steerT + DT : 0;
+  // the path, the drop point of a high ball, and who a press would give you (for the markers)
+  const path = ballPath(b);
+  const high = !held(w) && (b.z > 2 || b.vz > 4) && !w.oppCarrier;
+  w.dropAt = high ? dropOf(path) : null;
+  if (Math.round(w.t / DT) % 6 === 0 || !w.nextMan || w.nextMan === p) {
+    const order = held(w) && !w.oppCarrier ? [] : switchOrder(w, path).filter((t) => t !== p);
+    w.nextMan = order[0] ?? null;
+  }
+  if (w.switchCycle && w.t - w.switchCycle.t > 1.2) w.switchCycle = null;
+
   if (w.switchCool > 0) { w.switchCool -= DT; return; }
   if (w.charging || held(w)) return;
-  const b = w.ball;
   // they have it (or their pass is travelling): you get the man who can get in the way, not just the nearest
-  const d = defensivePick(w);
+  const d = defensivePick(w, path);
   if (d) {
-    const p = w.player;
     // you're in the middle of a challenge, or right on him and goal-side: stay with it
     if (p.slideAnim > 0 || p.touchAnim > 0) return;
     const c = w.oppCarrier;
     if (c && len(c.x - p.x, c.y - p.y) < 2.2 && p.y < c.y + 0.4) return;
-    if (d.best !== p && d.bestT < d.cur - tuning.defSwitchMargin) {
-      w.player = d.best; w.switchCool = 0.45; w.events.push('switch');
+    // you're steering him at their man and he can still get in the way: a bit more of your call
+    let margin = tuning.defSwitchMargin;
+    if (c && w.steerT > 0.25 && d.cur < 3) {
+      const dx = c.x - p.x, dy = c.y - p.y, dl = len(dx, dy) || 1;
+      if ((input.x * dx + input.y * dy) / (dl * Math.max(il, 1e-6)) > 0.8) margin += 0.2;
     }
+    if (d.best !== p && d.bestT < d.cur - margin - backAgain(w, d.best)) autoTo(w, d.best, 0.45);
     return;
   }
-  // pass on its way: the receiver runs onto it by himself; you get him when it arrives
-  if (w.passTarget && b.struck) return;
   // a shot still flying: stay with the shooter for the moment
   if (b.struck && w.lastKick === 'shot' && len(b.vx, b.vy) > 12) return;
-  // the thrower can't play it again yet: never leave you on him
-  const me = w.player === w.throwBan ? Infinity : timeToBall(w.player, b);
-  if (me < 0.5) return; // you're nearly there anyway
-  let best = w.player, bestT = me;
-  for (const t of w.team) {
-    if (t === w.throwBan) continue;
-    const tt = timeToBall(t, b);
-    if (tt < bestT - tuning.switchMargin) { best = t; bestT = tt; }
+  // your pass on its way: you're on the receiver. Unless it's in the air over his head and someone
+  // else is clearly the one who'll get under it: then him (he's now the one it's for)
+  if (w.passTarget && b.struck) {
+    if (b.z < 1 && b.vz <= 2) return;
+    const r = w.passTarget;
+    const tr = interceptTime(r, path);
+    let best = r, bt = tr;
+    for (const t of w.team) { if (t === r || t === w.throwBan) continue; const tt = interceptTime(t, path); if (tt < bt) { bt = tt; best = t; } }
+    if (best !== r && bt < tr - 0.6) { w.passTarget = best; autoTo(w, best, 0.5); }
+    return;
   }
-  if (best !== w.player) { w.player = best; w.switchCool = 0.3; w.events.push('switch'); }
+  // a loose ball: whoever gets there first. The thrower can't play it again yet: never leave you on him.
+  const me = p === w.throwBan || p.stunT > 0 ? Infinity : interceptTime(p, path);
+  if (me < 0.35) return; // you're on it anyway
+  // steering him at it (towards where he'd meet it): he keeps it unless someone's a lot closer
+  let margin = tuning.switchMargin;
+  if (w.steerT > 0.25 && me < Infinity) {
+    const tgt = path.find((q) => q.t >= me) ?? path[path.length - 1];
+    const dx = tgt.x - p.x, dy = tgt.y - p.y, dl = len(dx, dy) || 1;
+    if ((input.x * dx + input.y * dy) / (dl * Math.max(il, 1e-6)) > 0.7) margin += 0.45;
+  }
+  let best = p, bestT = me;
+  for (const t of w.team) {
+    if (t === p || t === w.throwBan || t.stunT > 0) continue;
+    const tt = interceptTime(t, path);
+    if (tt < bestT - margin - backAgain(w, t)) { best = t; bestT = tt; }
+  }
+  if (best !== p) autoTo(w, best, 0.3);
 }
 
-/** your switch button: off the man you're on, to the next best one (never while you have the ball) */
+/** your switch button: to the best placed man; press again quickly and it goes on to the next best,
+ *  and the next (never while you have the ball) */
 function manualSwitch(w: World) {
   if (held(w) || w.charging) return;
   const b = w.ball;
   const mine = !b.struck && len(b.x - w.player.x, b.y - w.player.y) < 1.2 && !w.oppCarrier;
   if (mine) return;
-  const d = defensivePick(w);
-  let best: Player | null = null;
-  if (d) {
-    // the best one if that's not you already, else the next best
-    if (d.best !== w.player) best = d.best;
-    else {
-      let bt = Infinity;
-      const c = w.oppCarrier;
-      for (const t of w.team) {
-        if (t === w.player || t === w.throwBan) continue;
-        const tt = c ? cutOffTime(t, c, -HALF_L) : timeToBall(t, b);
-        if (tt < bt) { bt = tt; best = t; }
-      }
-    }
+  let cyc = w.switchCycle;
+  if (!cyc || w.t - cyc.t > 1.2) {
+    const order = switchOrder(w, ballPath(b)).filter((t) => t !== w.player);
+    if (!order.length) return;
+    cyc = { list: order, i: 0, t: w.t };
   } else {
-    let bt = Infinity;
-    for (const t of w.team) {
-      if (t === w.player || t === w.throwBan) continue;
-      const tt = timeToBall(t, b);
-      if (tt < bt) { bt = tt; best = t; }
-    }
+    cyc.i = (cyc.i + 1) % cyc.list.length;
+    if (cyc.list[cyc.i] === w.player) cyc.i = (cyc.i + 1) % cyc.list.length;
+    cyc.t = w.t;
   }
-  if (best) { w.player = best; w.switchCool = 0.9; w.events.push('switch'); }
+  w.switchCycle = cyc;
+  const to = cyc.list[cyc.i];
+  if (to && to !== w.player) { w.player = to; w.switchCool = 0.9; w.events.push('switch'); }
 }
 
 /** Where a ball in the air will be when it drops to height h (ignores drag/spin: good enough to run to). */
@@ -1959,7 +2082,7 @@ function stepInner(w: World, rawInput: InputState) {
   // ---------- teammates, switching ----------
   expireStruckBall(w);
   stepTeammates(w);
-  autoSwitch(w);
+  autoSwitch(w, input);
 
   // ---------- the opposition ----------
   if (w.opp.length) {

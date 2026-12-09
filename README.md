@@ -759,6 +759,27 @@ the seven cup clubs (with their strength in stars) or **Surprise me**. **TACTICS
 play: **Their usual** (each club's own system), one of the four systems, or a surprise. The card
 on the right shows who and how; their kit and colours are used in the match.
 
+## Who you're on (`npm run selection`, `node tools/selmarks.mjs`)
+
+- **Where the ball will really be.** The game works out the ball's next three seconds the way it
+  will actually move: up and down in the air, the bounce, the roll and slowing down. Each man's
+  time to it is the first moment he can be where it is at a height he can play (feet or a
+  header). That allows for turning round if he's running the wrong way, and getting going if he's
+  standing still. Control goes to whoever gets there first.
+- **High balls** go to the man who'll be under them, not the one nearest the ball now. A white ring
+  with a dot marks where the ball comes down until it's down.
+- **Your long ball** to a man who can't reach it switches to the man under it, and the pass is
+  now his. A pass along the floor keeps you on the man it's for.
+- **Your steering counts.** If you've been steering your man at a loose ball, he keeps it unless
+  someone else is clearly closer. With their man on the ball, steering at him earns a little more
+  leeway.
+- **It won't flick back and forth.** The game won't hand you straight back to the man it just took
+  you off unless there's a clearer reason. In a CPU match: about 80–90 switches a match, with a
+  handful going straight back.
+- **The switch button goes down the order:** the best-placed man first, then quick presses take
+  you to the second best, the third, and so on. After a pause it starts from the top again. A
+  faint broken gold ring always shows who the next press would give you.
+
 ## The set-piece camera (`node tools/spcam.mjs`)
 
 - **Your penalty:** the camera cuts to behind the taker, low, looking at the goal, with the
