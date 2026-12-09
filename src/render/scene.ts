@@ -27,6 +27,39 @@ const clampN = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 const len2 = (x: number, y: number) => Math.hypot(x, y);
 
+/**
+ * How much a man is jockeying (0..1): close to the other side's man on the ball (inside 4 m),
+ * facing him, not sprinting. Defenders on TV stand low and side-on there, not upright.
+ */
+function guardOf(w: World, pl: Player, away: boolean) {
+  if (w.setPiece || w.throwIn || w.phase !== 'play') return 0;
+  const b = w.ball;
+  // whoever has it on the other side
+  const carrier = away ? (!b.struck && len2(b.x - w.player.x, b.y - w.player.y) < 1.3 && w.lastTouch === 'us' ? w.player : null) : w.oppCarrier;
+  if (!carrier || carrier === pl) return 0;
+  const d = len2(carrier.x - pl.x, carrier.y - pl.y);
+  if (d > 4.5) return 0;
+  const facing = (pl.fx * (carrier.x - pl.x) + pl.fy * (carrier.y - pl.y)) / (d || 1);
+  if (facing < 0.3) return 0;
+  return Math.min(1, (4.5 - d) / 2.5) * Math.min(1, (facing - 0.3) / 0.4);
+}
+
+/**
+ * The ball's dead (a set piece being set up, a throw-in, the pause after it goes out) and he's
+ * not in it: hands on hips, or hands on knees if he's tired. Not the men in the wall, marking,
+ * taking it or the one you control.
+ */
+function restOf(w: World, pl: Player): 'hips' | 'knees' | null {
+  const sp = w.setPiece;
+  const dead = (sp && sp.kind !== 'kickoff' && sp.kind !== 'penalty') || w.throwIn || w.resetT > 0;
+  if (!dead || pl === w.player) return null;
+  if (sp && (sp.taker === pl || sp.wall.includes(pl) || sp.marks.has(pl) || [...sp.marks.values()].includes(pl))) return null;
+  if (len2(w.ball.x - pl.x, w.ball.y - pl.y) < 14) return null;
+  // (the same men every time: about one in three, the tired ones bent over)
+  if ((pl.num * 7 + (pl.slot ?? 0)) % 3) return null;
+  return pl.fit < 0.7 ? 'knees' : 'hips';
+}
+
 export const KITS = {
   home: { shirt: 0x2f6fd8, shorts: 0xf4f4f4, socks: 0x2f6fd8, skin: 0xc98f62, hair: 0x2b1a10, number: 9, numberColor: '#ffffff' },
   away: { shirt: 0xf08a24, shorts: 0x1d2229, socks: 0xf08a24, skin: 0xc98f62, hair: 0x2b1a10, number: 4, numberColor: '#1d2229' },
@@ -138,6 +171,12 @@ export class GameScene {
   private started = false;
   /** the match camera: high behind (top), or side-on like TV (tv). Replays and the intro have their own. */
   camMode: CamPreset = 'top';
+  /** the lens for every camera but the broadcast one (which zooms its own) */
+  private baseFov = 38;
+  /** the broadcast camera: where it's pointing, and its lens (eased) */
+  private bcLook = new THREE.Vector3();
+  private bcStarted = false;
+  private bcFov = 0;
   /** every camera turned round 180°: from Rovers' end (Rovers attack up the screen) */
   camFlip = false;
   /** your adjustments to the camera: zoom (×), tilt (degrees up or down) and turn (degrees round) */
@@ -392,7 +431,8 @@ export class GameScene {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // portrait phones need a wider view
-    this.camera.fov = w < h ? 58 : 38;
+    this.baseFov = w < h ? 58 : 38;
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
   }
 
@@ -421,7 +461,8 @@ export class GameScene {
     const W = PITCH.width + 2 * M, L = PITCH.length + 2 * M;
     const pal = snow
       ? { base: '#cdd5de', stripe: '#c1cad4', dark: '100,118,140', light: '240,244,248', wear: '92,118,78', wear2: '120,135,110', line: 'rgba(20,70,200,1)', scuff: '190,200,212' }
-      : { base: '#358a33', stripe: '#42a03c', dark: '30,80,25', light: '170,215,120', wear: '122,104,58', wear2: '110,110,55', line: 'rgba(250,252,245,0.88)', scuff: '70,130,60' };
+      // (a broadcast pitch: a deeper, less saturated green, the mown stripes a gentle step lighter)
+      : { base: '#3f8433', stripe: '#4c943e', dark: '30,70,25', light: '160,200,120', wear: '122,104,58', wear2: '110,110,55', line: 'rgba(250,252,245,0.9)', scuff: '70,120,60' };
     const c = document.createElement('canvas');
     c.width = W * ppm; c.height = L * ppm;
     const g = c.getContext('2d')!;
@@ -432,6 +473,19 @@ export class GameScene {
     g.fillRect(0, 0, c.width, c.height);
     g.fillStyle = pal.stripe;
     for (let i = 0; i < bands; i += 2) g.fillRect(0, M * ppm + i * bh, c.width, bh);
+    // and, as on a Champions League night, mown across as well round each penalty area: a
+    // chequerboard of squares from the goal line out past the arc
+    if (!snow) {
+      const cols = 9, cw = (40.32 / cols) * ppm; // squares as wide as the box is wide / 9
+      for (const end of [1, -1]) {
+        const y0 = end > 0 ? M * ppm : c.height - M * ppm - 5 * bh;
+        for (let r = 0; r < 5; r++) for (let k = 0; k < cols; k++) {
+          if ((r + k) % 2) continue;
+          g.fillStyle = 'rgba(255,255,255,0.045)';
+          g.fillRect((M + PITCH.width / 2 - 20.16) * ppm + k * cw, y0 + r * bh, cw, bh);
+        }
+      }
+    }
     // grass isn't one flat colour: fine speckle, a little lighter and darker blade by blade
     // (a fixed seed so the pitch looks the same every time)
     let seed = 1234567;
@@ -767,6 +821,9 @@ export class GameScene {
         stumble: away && pl.slideAnim <= 0 && pl !== w.oppCarrier ? Math.min(1, pl.stunT * 2) : 0,
         throwHold: pl.throwHold ? (w.charging && pl === p ? Math.min(1, w.charge / tuning.maxHold) : 0) : null,
         throwT: Math.max(0, pl.throwAnim / 0.4),
+        guard: guardOf(w, pl, away),
+        wall: !!w.setPiece?.wall.includes(pl),
+        rest: restOf(w, pl),
       });
       if (pl.throwHold) throwerModel = e.model;
       if (pl === p) this.controlledModel = e.model;
@@ -959,12 +1016,33 @@ export class GameScene {
         tx = pp.x; tz = pp.z + (this.camFlip ? 6 : -6);
       }
       const el = (c.el * Math.PI) / 180, yw = (c.yaw * Math.PI) / 180;
-      this.camera.position.set(
-        tx + Math.sin(yw) * Math.cos(el) * c.dist,
-        Math.sin(el) * c.dist,
-        tz + Math.cos(yw) * Math.cos(el) * c.dist,
-      );
-      this.camera.lookAt(tx, 0, tz);
+      if (this.camMode === 'broadcast') {
+        // the broadcast camera: fixed on the gantry, high in the main stand on the halfway line, a
+        // long lens turning and zooming with the play (about 44 m of pitch across the picture),
+        // so the pitch is foreshortened and the players small, as on television
+        const side = Math.sin(yw) >= 0 ? 1 : -1;
+        const H = 21 * clampN(1 + this.camAdj.tilt / 40, 0.5, 2);
+        this.camera.position.set(side * (HALF_W + 30), H, 0);
+        const ease2 = 1 - Math.exp(-2.5 * frameDt);
+        const want = new THREE.Vector3(this.camTarget.x * 0.7, 0, this.camTarget.z);
+        if (!this.bcStarted) { this.bcLook.copy(want); this.bcStarted = true; } else this.bcLook.lerp(want, ease2);
+        this.camera.lookAt(this.bcLook);
+        const d = this.camera.position.distanceTo(this.bcLook);
+        const span = 44 * this.camAdj.zoom * this.zoom * (portrait ? 0.75 : 1);
+        const hfov = 2 * Math.atan(span / 2 / d);
+        const vfov = (2 * Math.atan(Math.tan(hfov / 2) / this.camera.aspect) * 180) / Math.PI;
+        this.bcFov = this.bcFov ? this.bcFov + (vfov - this.bcFov) * ease2 : vfov;
+        if (Math.abs(this.camera.fov - this.bcFov) > 0.01) { this.camera.fov = this.bcFov; this.camera.updateProjectionMatrix(); }
+      } else {
+        this.bcStarted = false; this.bcFov = 0;
+        if (this.camera.fov !== this.baseFov) { this.camera.fov = this.baseFov; this.camera.updateProjectionMatrix(); }
+        this.camera.position.set(
+          tx + Math.sin(yw) * Math.cos(el) * c.dist,
+          Math.sin(el) * c.dist,
+          tz + Math.cos(yw) * Math.cos(el) * c.dist,
+        );
+        this.camera.lookAt(tx, 0, tz);
+      }
     }
 
     // keep the shadow camera centred on the action
@@ -993,7 +1071,8 @@ export const CAM_ORDER: CamPreset[] = ['top', 'tv', 'broadcast', 'end', 'tactica
 export const CAM_PRESETS: Record<CamPreset, { name: string; icon: string; dist: number; el: number; yaw: number; xFollow: number }> = {
   top: { name: 'Top', icon: '⬆', dist: 31.6, el: 71.6, yaw: 0, xFollow: 1 },
   tv: { name: 'TV', icon: '📺', dist: 35, el: 39, yaw: 90, xFollow: 0.5 },
-  broadcast: { name: 'Low TV', icon: '🎥', dist: 24, el: 20, yaw: 90, xFollow: 0.6 },
+  // (the broadcast camera works differently: fixed on the gantry at halfway, see update)
+  broadcast: { name: 'Broadcast', icon: '🎥', dist: 24, el: 20, yaw: 90, xFollow: 0.6 },
   end: { name: 'End-on', icon: '🥅', dist: 30, el: 28, yaw: 0, xFollow: 0.8 },
   tactical: { name: 'Tactical', icon: '🗺', dist: 72, el: 82, yaw: 0, xFollow: 0.4 },
   player: { name: 'Player', icon: '🏃', dist: 13, el: 22, yaw: 0, xFollow: 1 },

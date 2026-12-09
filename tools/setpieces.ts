@@ -63,7 +63,8 @@ function kickIt(w: World, x: number, y: number, hold = 1) {
     if (i > 120 && sp.wall.every((p) => { const s2 = sp.spots.get(p)!; return dist(p, s2) < 0.6; })) break;
   }
   const wall = sp.wall;
-  check(wall.length === 3 || wall.length === 4, `21 m out: a wall of ${wall.length}`);
+  // (as on TV: four or five on the edge of the area)
+  check(wall.length === 4 || wall.length === 5, `21 m out: a wall of ${wall.length}`);
   const wd = wall.map((p) => dist(p, w.ball));
   check(wd.every((d) => d >= 8.9 && d <= 9.6), `the wall at 9.15 m (${wd.map((d) => d.toFixed(1)).join(', ')})`);
   const between = wall.every((p) => p.y > w.ball.y + 7);
@@ -221,10 +222,12 @@ function kickIt(w: World, x: number, y: number, hold = 1) {
   check(w.ball.x === 0 && w.ball.y === 0, "you can't dribble off from the kick-off: it has to be kicked");
   kickIt(w, 0.5, -1);
   check(!w.setPiece && w.ball.struck, 'tap: kicked off (back to a midfielder)');
-  // Rovers come out once it's kicked
+  // Rovers come out once it's kicked (they start in their shape through their half, as on TV, not
+  // stood round the circle: five seconds to get to it)
   let closest = Infinity;
-  for (let i = 0; i < 240; i++) { step(w, idle); closest = Math.min(closest, ...w.opp.map((o) => dist(o, w.ball))); }
-  check(closest < 6, `then Rovers press (closest ${closest.toFixed(1)} m)`);
+  for (let i = 0; i < 300; i++) { step(w, idle); closest = Math.min(closest, ...w.opp.map((o) => dist(o, w.ball))); }
+  // (they come in from outside the circle, 9.6 m at least, towards the ball)
+  check(closest < 9, `then Rovers come out to it (closest ${closest.toFixed(1)} m)`);
   // their kick-off
   const w2 = fresh();
   restart(w2, { kind: 'kickoff', team: 'them', x: 0, y: 0 });

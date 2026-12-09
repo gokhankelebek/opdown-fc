@@ -1648,8 +1648,10 @@ function stepInner(w: World, rawInput: InputState) {
 
   if (w.resetT > 0) {
     w.resetT -= DT;
-    // let the ball and players settle visually while frozen
+    // let the ball and players settle visually while frozen (and finish whatever they were doing:
+    // a man frozen mid-kick for the whole pause after the ball's gone out looks broken)
     p.vx *= 0.9; p.vy *= 0.9;
+    for (const q of [...w.team, ...w.opp]) for (const k of ['kickAnim', 'touchAnim', 'volleyAnim', 'headerAnim', 'slideAnim', 'throwAnim'] as const) if (q[k] > 0) q[k] -= DT;
     integrateBall(w);
     if (w.resetT <= 0) {
       if (w.match) applyRestart(w);
@@ -4897,7 +4899,12 @@ function kickoff(w: World, team: Side) {
   if (w.homeKeeper) resetKeeper(w.homeKeeper, -1);
   // everyone takes his formation spot in his own half; the other team outside the centre circle
   const place = (p: Player, side: Side, phase: 'attack' | 'defend') => {
-    const f = formationSpot(w, p, side, phase, false) ?? { x: p.x, y: p.y };
+    // (their shape as it stands before a match, spread through their own half: the back four about
+    //  30 m from halfway, the midfield 12–20, the wide men and forwards towards the circle; not the
+    //  in-game block, which squeezes up to the ball and left everyone stood round the circle)
+    const slot = (side === 'us' ? ourXI(w) : themXI(w))[p.slot];
+    const s0 = side === 'us' ? 1 : -1;
+    const f = slot ? { x: slot.d[0] * 1.05 * s0, y: Math.min(slot.d[1], -3) * s0 } : formationSpot(w, p, side, phase, false) ?? { x: p.x, y: p.y };
     let x = f.x, y = side === 'us' ? Math.min(f.y, -1.5) : Math.max(f.y, 1.5);
     if (side !== team && len(x, y) < 9.6) { const l = len(x, y) || 1; x = (x / l) * 9.6; y = (y / l) * 9.6; }
     settle(p, x, y, 0, side === 'us' ? 1 : -1);
@@ -5014,17 +5021,34 @@ function setupSetPiece(w: World, r: Restart) {
     if (delivery && dm) restD.push(dm);
     const avail = others.filter((p) => !restD.includes(p));
     if (delivery) {
-      const box = [
-        { x: sx * 3, y: gy - dir * 6.5 },   // near post
-        { x: -sx * 0.5, y: gy - dir * 10.5 }, // penalty spot
-        { x: -sx * 4.5, y: gy - dir * 7.5 }, // far post
-        { x: -sx * 1, y: gy - dir * 18.5 }, // edge of the box, for the knock-down
-      ];
+      // where the men go: a corner, five in the box (near post, in front of the keeper, the spot,
+      // the far post, the back post) and two on the edge for the knock-down; a free kick, a line of
+      // five just onside of their line (on the edge of the box, or level with the wall when it's
+      // closer), waiting to run in as it's struck, and one on the edge behind
+      const D = Math.abs(gy - b.y);
+      const lineD = clamp(D - 9.5, 11, 17);
+      const fkLine = (i: number, n: number) => ({ x: clamp(b.x * 0.3 + (i - (n - 1) / 2) * 5.2, -17, 17), y: gy - dir * (lineD + 0.7) });
+      const box = kind === 'corner'
+        ? [
+          { x: sx * 3, y: gy - dir * 6.5 },     // near post
+          { x: sx * 0.6, y: gy - dir * 3.2 },   // in front of the keeper
+          { x: -sx * 0.5, y: gy - dir * 10.5 }, // penalty spot
+          { x: -sx * 4.5, y: gy - dir * 7.5 },  // far post
+          { x: -sx * 8, y: gy - dir * 11 },     // back post, arriving late
+          { x: -sx * 1, y: gy - dir * 18.5 },   // edge of the box, for the knock-down
+          { x: sx * 9, y: gy - dir * 20 },      // the other edge man
+        ]
+        : [fkLine(0, 5), fkLine(1, 5), fkLine(2, 5), fkLine(3, 5), fkLine(4, 5), { x: -sx * 2, y: gy - dir * Math.max(lineD + 7, 22) }];
+      const inBox = kind === 'corner' ? 5 : 5;
       const headers = [...avail].sort((a, c) => (c.profile.attrs.heading + c.profile.body.height * 5) - (a.profile.attrs.heading + a.profile.body.height * 5));
       const used = new Set<Player>();
-      for (let i = 0; i < 3; i++) { const h = headers.find((p) => !used.has(p)); if (h) { spots.set(h, box[i]); used.add(h); } }
-      const edge = avail.filter((p) => !used.has(p)).sort((a, c) => c.profile.attrs.shotPower - a.profile.attrs.shotPower)[0];
-      if (edge) { spots.set(edge, box[3]); used.add(edge); }
+      // (the runners in order: the best headers take the middle of the line, the near post and the spot)
+      const order = kind === 'corner' ? [0, 2, 3, 1, 4] : [2, 1, 3, 0, 4];
+      for (let i = 0; i < inBox; i++) { const h = headers.find((p) => !used.has(p)); if (h) { spots.set(h, box[order[i]]); used.add(h); } }
+      for (const k of box.slice(inBox)) {
+        const edge = avail.filter((p) => !used.has(p)).sort((a, c) => c.profile.attrs.shotPower - a.profile.attrs.shotPower)[0];
+        if (edge) { spots.set(edge, k); used.add(edge); }
+      }
       // the short option, a few metres from the taker
       const short = avail.filter((p) => !used.has(p)).sort((a, c) => len(a.x - b.x, a.y - b.y) - len(c.x - b.x, c.y - b.y))[0];
       if (short) {
@@ -5047,7 +5071,8 @@ function setupSetPiece(w: World, r: Restart) {
     let freeD = [...D];
     // the wall: free kicks near goal and in front of it
     if (kind === 'free' && gd < 35 && Math.abs(b.x) < 26) {
-      const n = wide ? 1 : gd < 20 ? 4 : gd < 26 ? 3 : 2;
+      // (a wall as on TV: five or six right on the edge of the box, four or five at 25 m, fewer further out)
+      const n = wide ? (gd < 24 ? 2 : 1) : gd < 22 ? 5 : gd < 27 ? 4 : gd < 31 ? 3 : 2;
       // it covers the near-post half of the goal; the keeper takes the other half
       const px = Math.abs(b.x) < 2 ? 1 : sx * 1.8;
       const ux0 = px - b.x, uy0 = gy - b.y, ul = len(ux0, uy0) || 1;

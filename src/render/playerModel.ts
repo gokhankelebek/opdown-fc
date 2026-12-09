@@ -288,6 +288,12 @@ export interface AnimInput {
   kick: number;
   /** winding up a kick: how long the button's been held (0..1) */
   windup?: number;
+  /** defending close to the man on the ball: crouched, side-on, arms out (0..1) */
+  guard?: number;
+  /** standing in a free-kick wall */
+  wall?: boolean;
+  /** the ball's dead and he's waiting: 'hips' hands on hips, 'knees' bent over, hands on knees */
+  rest?: 'hips' | 'knees' | null;
   /** 1 at the start of a dribble touch → 0 */
   touch: number;
   /** 1 at the start of a volley → 0 */
@@ -372,6 +378,42 @@ export class PlayerAnimator {
     const breathe = Math.sin(a.t * 2.2);
     bodyY += breathe * 0.006 * idle;
     m.chest.rotation.x = breathe * 0.02 * idle;
+
+    // (a turn of the upper arm about its own length: only for hands on hips)
+    let twL = 0, twR = 0;
+    // ---- jockeying: knees bent, low, side-on to the man on the ball, arms a little out for balance ----
+    let sideOn = 0;
+    if (a.guard && a.guard > 0) {
+      const g = a.guard * (1 - 0.6 * A); // (less of it at a sprint: he's running then, not jockeying)
+      kneeL += 0.55 * g; kneeR += 0.55 * g; hipL -= 0.35 * g; hipR -= 0.35 * g;
+      bodyY -= 0.12 * g;
+      lean += 0.2 * g;
+      shLz = lerp(shLz, -0.55, g); shRz = lerp(shRz, 0.55, g);
+      elL = lerp(elL, -0.7, g); elR = lerp(elR, -0.7, g);
+      sideOn = 0.45 * g;
+    }
+    // ---- waiting while the ball's dead: hands on hips, or bent over with hands on his knees ----
+    if (a.rest && A < 0.25) {
+      const r = 1 - A * 4;
+      if (a.rest === 'hips') {
+        // elbows out to the sides, the upper arm turned so the forearm comes back in to the hip
+        shL = lerp(shL, 0.3, r); shR = lerp(shR, 0.3, r); shLz = lerp(shLz, -0.45, r); shRz = lerp(shRz, 0.45, r);
+        elL = lerp(elL, -1.25, r); elR = lerp(elR, -1.25, r);
+        twL = 1.5 * r; twR = -1.5 * r;
+      } else {
+        lean = lerp(lean, 0.55, r); bodyY -= 0.1 * r;
+        // (the legs stay under him: the hips bend as far as the body leans, the knees a little)
+        hipL = lerp(hipL, -0.75, r); hipR = lerp(hipR, -0.75, r); kneeL = lerp(kneeL, 0.5, r); kneeR = lerp(kneeR, 0.5, r);
+        shL = lerp(shL, -0.75, r); shR = lerp(shR, -0.75, r); elL = lerp(elL, -0.15, r); elR = lerp(elR, -0.15, r);
+        shLz = lerp(shLz, -0.15, r); shRz = lerp(shRz, 0.15, r);
+      }
+    }
+    // ---- in the wall: tall, feet together, hands crossed low in front ----
+    if (a.wall && A < 0.3) {
+      hipL = -0.04; hipR = 0.04; kneeL = kneeR = 0.06;
+      shL = shR = -0.35; elL = elR = -0.55; shLz = 0.45; shRz = -0.45;
+      lean = 0.02; bodyY = PELVIS;
+    }
 
     // ---- dribble touch: a quick flick of the leading foot ----
     if (a.touch > 0) {
@@ -541,11 +583,12 @@ export class PlayerAnimator {
 
     m.hipL.rotation.x = hipL; m.kneeL.rotation.x = kneeL;
     m.hipR.rotation.x = hipR; m.kneeR.rotation.x = kneeR;
-    m.shL.rotation.x = shL; m.shL.rotation.z = shLz; m.elL.rotation.x = elL;
-    m.shR.rotation.x = shR; m.shR.rotation.z = shRz; m.elR.rotation.x = elR;
+    m.shL.rotation.x = shL; m.shL.rotation.z = shLz; m.elL.rotation.x = elL; m.shL.rotation.y = twL;
+    m.shR.rotation.x = shR; m.shR.rotation.z = shRz; m.elR.rotation.x = elR; m.shR.rotation.y = twR;
     m.body.position.y = bodyY + jump;
     m.body.rotation.x = lean;
     m.body.rotation.z = this.bank;
+    m.root.rotation.y = this.yaw + sideOn;
     m.chest.rotation.y = twist;
     m.head.rotation.y = -twist * 0.8; // head stays steady while the shoulders swing
   }

@@ -9,10 +9,11 @@ try {
   const b = await pw.chromium.launch({ args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
   const p = await b.newPage({ viewport: { width: 1600, height: 420 } });
   p.on('pageerror', (e) => console.log('err', e.message));
-  for (const set of process.argv.slice(2)) {
-    await p.goto(`http://localhost:${port}/lab/poselab.html?set=${set}`);
+  for (const arg of process.argv.slice(2)) {
+    const [set, front] = arg.split(':');
+    await p.goto(`http://localhost:${port}/lab/poselab.html?set=${set}${front ? '&front=1' : ''}`);
     await p.waitForFunction(() => window.done, null, { timeout: 20000 });
-    await p.screenshot({ path: `/tmp/pose-${set}.png` });
+    await p.screenshot({ path: `/tmp/pose-${set}${front ? '-front' : ''}.png` });
   }
   await b.close();
 } finally { try { process.kill(-vite.pid); } catch {} }

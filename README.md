@@ -689,6 +689,32 @@ When the final whistle goes, a stats screen opens; **Space** / **KICK** (or its 
 
 xG uses a simple angle-and-distance model: about 0.6 from the six-yard box, 0.15–0.2 from the penalty spot, under 0.1 from the edge of the box; headers count about 60%, penalties 0.76. The stats only watch the match, so they never change how it plays. `npm run stats` plays 8 matches and checks the sheet adds up (goals, shots, passes, possession, scorers, ratings, every shot has a result).
 
+## Like on TV (`node tools/broadcast.mjs [outdir] [camera]`)
+
+Compared with Barcelona–Manchester City broadcast pictures:
+
+- **Broadcast camera** (camera chip, or key 3; was "Low TV"): fixed on the gantry high in the main
+  stand at halfway (about 21 m up, 30 m back from the touchline), turning and zooming with a long
+  lens to keep about 44 m of pitch across the picture, so the pitch is foreshortened and the
+  players small, as on television. Zoom and tilt still adjust it.
+- **The pitch:** a deeper, less saturated green with softer mown stripes, and a chequerboard round
+  each penalty area as on a Champions League night.
+- **Kick-off:** both sides stand in their shape through their own half (back four about 30 m from
+  halfway, midfield 15–20, forwards towards the circle), not crowded round the circle.
+- **Free kicks:** a wall of five on the edge of the box, four at 25 m, three at 30; the other
+  side's runners line up just onside on the edge of the area (not standing offside in the six-yard
+  box), each with a defender on his goal side, and one man behind on the edge.
+- **Corners:** five in the box (near post, in front of the keeper, the spot, far post, back post),
+  two on the edge; each marked goal side, plus a near-post man and one in the six-yard box.
+- **Stances:** a man jockeying the player on the ball (inside 4–5 m, facing him) goes low and
+  side-on with his arms out; men in the wall stand tall, feet together, hands crossed in front;
+  while the ball's dead about one in three of the men away from it stand hands on hips, the tired
+  ones bent over with hands on knees. (Also fixed: a man who'd just kicked the ball out stayed
+  frozen mid-kick for the whole pause.)
+- Team spread in open play, measured over three CPU matches (deepest man to the second most
+  advanced): about 27 m long and 46–54 m wide with the ball, 21–24 m and 36–39 m without it. The
+  widths match TV pictures; without the ball the block is a little more compact than a real one.
+
 ## Animation fixes (`npm run anims`, `node lab/shoot.mjs run kick windup`)
 
 - **Arms stuck in the air.** Two timers never ran out: a Rovers man's volley, header and touch
