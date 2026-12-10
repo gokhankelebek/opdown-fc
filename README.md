@@ -759,6 +759,36 @@ the seven cup clubs (with their strength in stars) or **Surprise me**. **TACTICS
 play: **Their usual** (each club's own system), one of the four systems, or a surprise. The card
 on the right shows who and how; their kit and colours are used in the match.
 
+## One-on-ones (`npm run oneonone`)
+
+You said Rovers were through on your keeper too often, and when they were, they shot too early.
+
+- **Someone drops in goal-side.** When their man on the ball has an open run at your goal
+  (you're chasing, or the man who stepped out has been beaten), the nearest of your men who can
+  get there in time takes up a spot on the line between him and the goal. So he has somebody to
+  beat, not a free run at the keeper.
+- **They're slower with the ball.** Rovers no longer dribble at full sprint, just as your
+  players don't. Only knocking it on into open space on a break gets them full speed, so a
+  defender running flat out can stay with them.
+- **Clean through, they run on in.** They run straight at goal, aiming just inside the near post
+  to open the angle. They finish from close in (9–13 m, depending on finishing), or when the
+  keeper comes out to them, or when a chaser gets right onto them. They shoot to the side the
+  keeper isn't, inside the post and low, and they chip a keeper who rushes out at them.
+- **Keepers come out to meet them.** A keeper (yours or theirs) comes off his line towards a man
+  clean through, about a third of the way, up to 6 m. That cuts down the angle and makes him big.
+
+Measured over 36 computer-played matches (three sets of twelve), compared with before:
+
+| | before | now |
+|---|---|---|
+| Rovers one-on-ones a match | 2.7 | 1.8 |
+| where they shoot from (median) | 17 m | 12 m |
+| one-on-ones that go in | 25% | 37% |
+| Rovers goals a match | 1.3 | 1.6 |
+
+Fewer one-on-ones, but they're now proper chances that go in about as often as real ones.
+Overall goals against went up a little; with this few matches that's within the noise.
+
 ## Who you're on (`npm run selection`, `node tools/selmarks.mjs`)
 
 - **Where the ball will really be.** The game works out the ball's next three seconds the way it

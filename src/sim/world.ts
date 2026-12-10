@@ -250,6 +250,8 @@ export interface World {
   switchCycle: { list: Player[]; i: number; t: number } | null;
   /** how long you've been steering the man you're on (seconds), for the switch to respect */
   steerT: number;
+  /** a man clean through on a keeper (theirs on yours, yours on theirs): the keeper comes out */
+  soloThem?: boolean; soloUs?: boolean;
   /** the man the game last took you off, and when (it won't hand him straight back on a whim) */
   leftMan?: { p: Player; t: number };
   /** who kicked it last, and for how long he can't touch it again */
@@ -1550,6 +1552,27 @@ export function interceptTime(p: Player, path: PathPoint[]) {
   return Math.max(last.t, Math.max(0, d - reach) / ts + turn);
 }
 
+/** their man on the ball has nobody of yours goal-side of him near his line to goal, and none on his
+ *  heels: clean through on the keeper */
+function clearThrough(w: World, c0: Player, side: Side = 'them') {
+  // (side: whose man he is. Worked as if he's attacking the goal at -HALF_L: yours turned round)
+  const f = side === 'them' ? 1 : -1;
+  const c = { x: c0.x * f, y: c0.y * f };
+  const gy = -HALF_L;
+  for (const t0 of side === 'them' ? w.team : w.opp) {
+    const t = { x: t0.x * f, y: t0.y * f };
+    // (a man level or in front within a couple of strides is in it; one chasing from behind only once
+    //  he's on his heels)
+    const d = len(t.x - c.x, t.y - c.y);
+    if (t.y > c.y + 0.5 ? d < 1.7 : d < 3.5) return false;
+    if (t.y > c.y - 0.3) continue;
+    const ahead = c.y - t.y;
+    const lane = Math.abs(t.x - c.x * ((t.y - gy) / (c.y - gy)));
+    if (lane < 7 + ahead * 0.3) return false;
+  }
+  return true;
+}
+
 /** where a ball really in the air will come down: flown step by step the way the game flies it,
  *  the exact spot after its highest point where it's back under head height (1.9 m). Only for a
  *  ball that goes over 2.5 m (a pass that just clears the grass, or a bounce, isn't marked) */
@@ -1646,6 +1669,8 @@ function autoSwitch(w: World, input: InputState) {
       const dx = c.x - p.x, dy = c.y - p.y, dl = len(dx, dy) || 1;
       if ((input.x * dx + input.y * dy) / (dl * Math.max(il, 1e-6)) > 0.8) margin += 0.2;
     }
+    // (you're chasing from behind and he's got a man goal-side waiting: hand over sooner)
+    if (c && p.y > c.y + 0.5 && d.best.y < c.y - 0.5) margin *= 0.5;
     if (d.best !== p && d.bestT < d.cur - margin - backAgain(w, d.best)) autoTo(w, d.best, 0.45);
     return;
   }
@@ -2140,6 +2165,11 @@ function stepInner(w: World, rawInput: InputState) {
   }
 
   // ---------- keepers ----------
+  // (somebody clean through on a keeper: he comes out to meet him)
+  const oc = w.oppCarrier && w.opp.includes(w.oppCarrier) ? w.oppCarrier : null;
+  w.soloThem = !!oc && len(oc.x, oc.y + HALF_L) < 30 && clearThrough(w, oc, 'them');
+  const uc = w.match ? ourCarrier(w) : null;
+  w.soloUs = !!uc && held(w) && len(uc.x, uc.y - HALF_L) < 30 && clearThrough(w, uc, 'us');
   stepKeeper(w, w.match ? w.opp : w.team, !w.match);
   if (w.homeKeeper) stepHomeKeeper(w);
   trackTouches(w);
@@ -2468,7 +2498,15 @@ function stepKeeper(w: World, mates: Player[], giveControl: boolean, manual?: { 
     tx = clamp(tx, -gw + 0.3, gw - 0.3);
     const distGoal = len(b.x, b.y - lineY);
     // the closer the ball, the further he comes off his line to narrow the angle (up to ~2 m)
-    const ty = lineY - (clamp((28 - distGoal) * 0.04, 0, 0.9) + (b.struck ? 0 : clamp((9 - distGoal) * 0.15, 0, 0.6))) * front;
+    let ty = lineY - (clamp((28 - distGoal) * 0.04, 0, 0.9) + (b.struck ? 0 : clamp((9 - distGoal) * 0.15, 0, 0.6))) * front;
+    // a man clean through on him: he comes off his line towards the ball to cut down the angle and
+    // make himself big (a good keeper's out at about a third of the distance, up to 6 m; he stops
+    // short of the man, so a slow approach can still go round or over him)
+    if ((k === w.homeKeeper ? w.soloThem : w.soloUs) && !b.struck && !manual) {
+      const ux = b.x / (distGoal || 1), uy = (b.y - lineY) / (distGoal || 1);
+      const come = clamp(distGoal * 0.33, 0, Math.min(6, distGoal - 3.5));
+      if (come > 0.5) { tx = ux * come; ty = lineY + uy * come; }
+    }
     const dx = tx - k.x, dy = ty - k.y;
     const d = len(dx, dy);
     const maxStep = tuning.keeperSpeed * DT;
@@ -3993,9 +4031,11 @@ function oppShoot(w: World, c: Player, header: boolean, tag?: string) {
   const gw = PITCH.goalWidth / 2;
   // the far side from the keeper, usually
   let side = hk ? (hk.x > b.x * 0.1 ? -1 : 1) : 1;
-  if (rand(w) < 0.3) side = -side;
+  // (one-on-one he's had time to pick his spot: the side the keeper isn't, inside the post)
+  const solo = tag === 'oneonone';
+  if (rand(w) < (solo ? 0.2 : 0.3)) side = -side;
   // not every shot is in the corner: anywhere from the inside of the post to a metre or two in
-  let dx = side * (gw - 0.5 - (tag === 'penalty' ? 0.4 : 1.9) * rand(w)) - b.x, dy = -HALF_L - b.y;
+  let dx = side * (gw - 0.5 - (tag === 'penalty' ? 0.4 : solo ? 1.4 : 1.9) * rand(w)) - b.x, dy = -HALF_L - b.y;
   const d = len(dx, dy) || 1;
   dx /= d; dy /= d;
   const a = c.profile.attrs;
@@ -4003,9 +4043,12 @@ function oppShoot(w: World, c: Player, header: boolean, tag?: string) {
   // headers and first-time finishes are much harder to place than a shot after a touch
   const err = (at11(header ? a.heading : a.finishing, 0.22, 0.12, 0.06) * (header ? 2.2 : tag === 'cutback' ? 1.6 : tag === 'volley' ? 1.2 : 1) + (d / 20) * (d / 20) * tuning.shotErrorAt20) * (1 + 0.3 * tiredness(c)) * skill(w).shot * (rand(w) * 2 - 1);
   const r = turnDir(dx, dy, err);
-  const sp = header ? c.ph.headerSpeed * (0.55 + rand(w) * 0.2) : c.ph.shotSpeed * (0.88 + rand(w) * 0.12);
+  // one-on-one with the keeper rushing at him: he lifts it over him
+  const kOut = hk ? len(hk.x - b.x, hk.y - b.y) : 99;
+  const chip = solo && hk && kOut < 5.5 && hk.y > -HALF_L + 3 && rand(w) < 0.5 + (a.ballControl - 10) * 0.04;
+  const sp = header ? c.ph.headerSpeed * (0.55 + rand(w) * 0.2) : chip ? c.ph.shotSpeed * 0.5 : c.ph.shotSpeed * (0.88 + rand(w) * 0.12);
   b.vx = r.x * sp; b.vy = r.y * sp;
-  b.vz = header ? -1 + rand(w) * 2 : 1.6 + rand(w) * (d > 18 ? 3.6 : 2.6);
+  b.vz = header ? -1 + rand(w) * 2 : chip ? 5.2 + rand(w) * 1.2 : solo ? 0.8 + rand(w) * 1.8 : 1.6 + rand(w) * (d > 18 ? 3.6 : 2.6);
   b.spin = (rand(w) - 0.5) * 8;
   w.lastKick = 'shot';
   w.oppPassTarget = null;
@@ -4043,7 +4086,7 @@ function oppShoot(w: World, c: Player, header: boolean, tag?: string) {
       }
     }
   }
-  const kind = tag ?? (header && w.setPieceT <= 0 ? 'cross' : w.oppMove?.kind ?? null);
+  const kind = (solo ? null : tag) ?? (header && w.setPieceT <= 0 ? 'cross' : w.oppMove?.kind ?? null);
   w.lastShotMove = kind;
   if (kind) w.moveShots[kind] = (w.moveShots[kind] ?? 0) + 1;
   if (hk) { hk.react = hk.ph.reaction; hk.hasRead = false; }
@@ -4315,13 +4358,16 @@ function carrySpeed(w: World, c: Player, dx: number, dy: number, counter: boolea
   for (const t of w.team) {
     const ox = t.x - c.x, oy = t.y - c.y;
     const along = ox * dx + oy * dy, side = Math.abs(ox * dy - oy * dx);
-    // beating his man: the defender is level or just behind, close
-    if (along > -2.5 && along < 1 && side < 2.5) return 1;
+    // beating his man: the defender is level or just behind, close (a burst, but with the ball: a
+    // defender at full tilt can stay with him)
+    if (along > -2.5 && along < 1 && side < 2.5) return 0.96;
     if (along >= 1 && along < 12 && side < 3 + along * 0.4) open = false;
     if (Math.hypot(ox, oy) < 3) open = false;
   }
-  if (open) return 1;
-  return counter ? 0.97 : 0.9;
+  // (running with the ball is slower than without it, like yours: only knocking it on into open
+  //  space on a break does he go at full speed)
+  if (open) return counter ? 1 : tuning.dribbleSpeed;
+  return counter ? 0.92 : 0.88;
 }
 
 /**
@@ -4613,6 +4659,9 @@ function oppAttack(w: World, c: Player) {
   else if (!iso && Math.abs(c.x) > 15 && c.y > -HALF_L + 25) dx = 0;
   else if (!iso && Math.abs(c.x) > 12 && c.y > -HALF_L + 7) dx = 0;
   else if (!iso && Math.abs(c.x) > 12) dx = -Math.sign(c.x) * 0.6;
+  // clean through: straight at goal (aiming a yard inside the near post, to open the angle)
+  const through = len(c.x, c.y + HALF_L) < 35 && clearThrough(w, c);
+  if (through) { const tx = Math.sign(c.x) * 1.5 - c.x, ty = -HALF_L - c.y, tl = len(tx, ty) || 1; dx = tx / tl; dy = ty / tl; }
   for (const t of w.team) {
     const ox = c.x - t.x, oy = c.y - t.y;
     const d2 = ox * ox + oy * oy;
@@ -4664,6 +4713,17 @@ function oppAttack(w: World, c: Player) {
   const range = at11(a.shotPower, 15, 21, 27) + (has(c, 'Power Striker') ? 5 : 0);
   let pressure = Infinity;
   for (const t of w.team) pressure = Math.min(pressure, len(t.x - c.x, t.y - c.y));
+  // clean through on the keeper: nobody of yours between him and the goal, nobody on his heels. He
+  // doesn't snatch at it from 18 m: he runs on in and finishes from close in, or as the keeper comes
+  // out to him, or as a chaser gets to him
+  if (gdist < 35 && clearThrough(w, c)) {
+    const hk = w.homeKeeper;
+    const kd = hk ? len(hk.x - c.x, hk.y - c.y) : 99;
+    const caught = w.team.some((t) => len(t.x - c.x, t.y - c.y) < 1.7);
+    const close = gdist < at11(a.finishing, 9, 11, 13);
+    if (close || kd < 4.5 || caught || (c.y < -HALF_L + 4 && Math.abs(c.x) < 12)) { oppShoot(w, c, false, 'oneonone'); return; }
+    if (c.y >= -HALF_L + 4) return; // (keep running in; down by the byline out wide, he pulls it back as usual)
+  }
   // shooting: in the box with a sight of goal (or nobody to give it to), or from range only when the
   // lane's clear, he's had a look up and nothing better is on (real sides take two in three shots in the box)
   if (gdist < range && Math.abs(c.x) < gdist * 0.9 + 2) {
@@ -6651,6 +6711,19 @@ function assignRoles(w: World) {
         set(zoneMan, go ? { x: c.x, y: c.y - 0.8 } : containSpot(zoneMan, c, ourGoal, b), go ? 'press' : hard ? 'jockey' : 'step-out');
         if (hard) w.ourPresser = zoneMan;
         for (const m of w.team) if (m !== zoneMan) m.containT = 0;
+      }
+    }
+    // their man running at your goal with nobody between him and it (you're chasing, or the man who
+    // stepped out has been gone past): the nearest man who can get there drops in goal-side, on the
+    // line from him to the goal, so he has someone to beat and not an open run at the keeper
+    if (c && c.y < gy + 45) {
+      const blocked = w.team.some((t) => (w.roles.has(t) || t === w.player) && t.y < c.y - 0.5 &&
+        len(t.x - c.x, t.y - c.y) < 9 && Math.abs(t.x - (c.x + (0 - c.x) * ((c.y - t.y) / (c.y - gy)))) < 2.5);
+      if (!blocked) {
+        const sp = goalSideOf(c.x, c.y, clamp((c.y - gy) * 0.18, 2.5, 6));
+        // (someone who'll get there in time: not a man behind the play)
+        const m = take(free, sp.x, sp.y, (mm) => mm.y < c.y + 4 && len(mm.x - sp.x, mm.y - sp.y) / topSpeed(mm) < len(c.x - sp.x, c.y - sp.y) / Math.max(4, len(c.vx, c.vy)) + 1.2);
+        if (m) set(m, sp, 'goal-side');
       }
     }
     // anyone of theirs running in behind, or already in your box: picked up goal side by the nearest free man
