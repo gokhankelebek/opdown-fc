@@ -108,7 +108,8 @@ try {
   let a1 = 999;
   for (let go = 0; go < 3 && !(Math.abs(a1) > 5 && Math.abs(a1) < 35); go++) {
     await page.waitForFunction(() => { const w = window.world; return !w.setPiece && !w.throwIn && w.phase === 'play' && w.resetT <= 0; }, null, { timeout: 30000, polling: 50 }).catch(() => {});
-    const who = await page.evaluate(() => window.world.player.num);
+    // (this is about steering, not who you're on: the game isn't to switch you to another man meanwhile)
+    const who = await page.evaluate(() => { window.world.switchCool = 3; return window.world.player.num; });
     await page.keyboard.down('w');
     await page.waitForTimeout(500);
     await page.keyboard.down('d'); await page.waitForTimeout(70); await page.keyboard.up('d');

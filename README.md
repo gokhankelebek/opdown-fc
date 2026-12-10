@@ -759,6 +759,23 @@ the seven cup clubs (with their strength in stars) or **Surprise me**. **TACTICS
 play: **Their usual** (each club's own system), one of the four systems, or a surprise. The card
 on the right shows who and how; their kit and colours are used in the match.
 
+## Scouting the opposition (`node tools/scout.mjs`)
+
+Before kick-off, the team sheet has two tabs: **TFC** (pick your side, as before) and the
+opposition. Their tab is a scouting report:
+
+- **How they play:** their system and shape (for example "Positional play · 4-3-3 → 3-2-5") and
+  what that means for you, in a line.
+- **Their XI** by line (goalkeeper, defence, midfield, attack), each player with his position,
+  shirt number, rating and style. Their XI rating, and how strong a side they are.
+- **Men to watch:** their three best outfield players, with their traits.
+- **Their bench.**
+- **Tap any of them** for his full card: attributes, traits, height, strong foot. On a phone it
+  scrolls down to it.
+
+You can kick off from either tab. During the match, the opposition tab in the team sheet (P)
+still shows their side, bench and changes as before.
+
 ## Hard is properly hard
 
 Hard is now a full step up from Normal, as Normal is from Easy. Rovers pass and shoot more

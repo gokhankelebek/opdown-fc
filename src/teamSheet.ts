@@ -9,8 +9,9 @@ import { ATTR_GROUPS, overall, squadPool, TRAIT_INFO, type PlayerProfile, type P
 import { ratings, type PlayerLine } from './sim/stats';
 import {
   BENCH_SIZE, canSubNow, cancelSub, clockLabel, defaultLineup, fitsRole, FORMATION_ORDER, FORMATIONS, formationSpots, lineupProblem, MAX_SUBS, MAX_WINDOWS,
-  playerRole, requestSub, setFormation, subProblem, swapPlaces, unavailable, type FormationId, type Lineup, type Player, type Side, type World,
+  playerRole, requestSub, setFormation, subProblem, swapPlaces, systemInfo, unavailable, type FormationId, type Lineup, type Player, type Side, type World,
 } from './sim/world';
+import { CLUBS } from './sim/clubs';
 
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const ORDER: Record<string, number> = { GK: 0, FB: 1, CB: 2, DM: 3, CM: 4, AM: 5, W: 6, ST: 7 };
@@ -20,7 +21,8 @@ const surname = (n: string) => n.split(' ').slice(-1)[0];
 const isGK = (q: PlayerProfile) => (q.pos ?? []).includes('GK');
 const LS = 'tfc.lineup';
 
-type Pick = { kind: 'pitch'; p: Player } | { kind: 'gk' } | { kind: 'bench'; q: PlayerProfile } | { kind: 'off'; p: Player } | { kind: 'prof'; q: PlayerProfile };
+type Pick = { kind: 'pitch'; p: Player } | { kind: 'gk' } | { kind: 'bench'; q: PlayerProfile } | { kind: 'off'; p: Player } | { kind: 'prof'; q: PlayerProfile }
+  | { kind: 'scout'; q: PlayerProfile; role: string; num: number };
 
 /** remember your line-up between visits (by name) */
 export function savedLineup(): Lineup {
@@ -88,6 +90,8 @@ export class TeamSheet {
   private draft: Lineup | null = null;
   private lpick: string | null = null;
   private onKick: ((lu: Lineup) => void) | null = null;
+  /** line-up mode: your side, or a look at theirs */
+  private ltab: Side = 'us';
 
   constructor(root: HTMLElement) {
     this.el = document.createElement('div');
@@ -122,7 +126,7 @@ export class TeamSheet {
     this.w = w;
     this.mode = 'lineup';
     this.draft = savedLineup();
-    this.lpick = null; this.sel = null; this.note = '';
+    this.lpick = null; this.sel = null; this.note = ''; this.ltab = 'us';
     const changed = fixUnavailable(this.draft);
     if (changed.length) this.note = `Missing this match: ${[...unavailable.keys()].map(surname).join(', ')} · changes: ${changed.join(', ')}`;
     this.onKick = onKick;
@@ -196,6 +200,13 @@ export class TeamSheet {
     }
     if (act === 'view') { this.view = t.dataset.v as 'list' | 'pitch'; this.swapPick = null; }
     if (act === 'reset' && this.draft) { this.draft = defaultLineup(); this.lpick = null; this.note = 'Back to the usual XI'; }
+    if (act === 'ltab') { this.ltab = t.dataset.side as Side; this.sel = null; this.lpick = null; this.note = ''; }
+    if (act === 'scout') {
+      // their man: his card
+      const all = this.scoutList(w);
+      const e = all[i];
+      if (e) this.sel = { kind: 'scout', q: e.q, role: e.role, num: e.num };
+    }
     if (act === 'lk') {
       // line-up: first tap picks (and shows his profile), second tap swaps the two
       const k = t.dataset.k!;
@@ -206,6 +217,8 @@ export class TeamSheet {
     }
     if (this.mode === 'match') this.matchClick(w, act, i, t);
     this.render();
+    // (on a phone the card is below the lists: bring it into view)
+    if (act === 'scout' && innerWidth < 700) this.body.querySelector('.tscol.prof')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   private matchClick(w: World, act: string, i: number, t: HTMLElement) {
@@ -277,8 +290,76 @@ export class TeamSheet {
     return `<div class="forms">${FORMATION_ORDER.map((f) => `<button class="fbtn${f === cur ? ' on' : ''}" data-act="form" data-f="${f}" ${enabled ? '' : 'disabled'} title="${esc(FORMATIONS[f].name)}">${f}</button>`).join('')}</div>`;
   }
 
+  /** the two tabs before kick-off: your side, and a look at theirs */
+  private ltabs() {
+    const w = this.w!;
+    return `<div class="tabs"><button class="tab${this.ltab === 'us' ? ' on' : ''}" data-act="ltab" data-side="us"><i class="us"></i>TFC</button>` +
+      `<button class="tab${this.ltab === 'them' ? ' on' : ''}" data-act="ltab" data-side="them"><i class="them"></i>${esc(w.oppShort)}</button></div>`;
+  }
+
+  /** their XI and bench as the scouting tab lists them: who, where, how good */
+  private scoutList(w: World) {
+    const xi = [...w.opp].map((p) => ({ q: p.profile, role: playerRole(w, 'them', p), num: p.num, bench: false }))
+      .sort((a, b) => (ORDER[a.role] ?? 4) - (ORDER[b.role] ?? 4) || a.num - b.num);
+    const gk = w.keeper ? [{ q: w.keeper.profile, role: 'GK', num: 1, bench: false }] : [];
+    const bench = w.oppBench.map((q, i) => ({ q, role: (q.pos ?? ['CM'])[0], num: q.shirt ?? 12 + i, bench: true }));
+    return [...gk, ...xi, ...bench];
+  }
+
+  /** before kick-off: a look at who you're playing (their XI, how they play, the men to watch, the bench) */
+  private renderScout() {
+    const w = this.w!;
+    const all = this.scoutList(w);
+    const club = CLUBS.find((c) => c.id === w.oppClub);
+    const sys = systemInfo(w.oppSystem);
+    const ovr = (e: { q: PlayerProfile; role: string }) => overall(e.q, e.role === 'GK' ? 'GK' : asPos(e.role));
+    const starters = all.filter((e) => !e.bench);
+    const avg = Math.round(starters.reduce((a, e) => a + ovr(e), 0) / Math.max(1, starters.length));
+    const rating = club?.rating ?? 0;
+    const strength = rating >= 2 ? 'one of the strongest' : rating === 1 ? 'stronger than most' : rating === 0 ? 'about average' : rating === -1 ? 'weaker than most' : 'one of the weakest';
+    const PLAN: Record<string, string> = {
+      positional: 'They keep the ball, pass through the thirds and look for a free man between your lines; overloads out wide end in a cut-back.',
+      press: 'They press high and hunt the ball in your half; win it and they go straight at goal. Quick passing beats the first wave.',
+      midblock: 'They sit in a compact middle block, wait for your mistake and break fast; wing-backs get forward and cross.',
+      direct: 'They go long early to a target man, fight for the second ball and get crosses into your box.',
+    };
+    const watch = starters.filter((e) => e.role !== 'GK').sort((a, b) => ovr(b) - ovr(a)).slice(0, 3);
+    const row = (e: typeof all[number]) => {
+      const i = all.indexOf(e);
+      const pick = this.sel?.kind === 'scout' && this.sel.q === e.q;
+      return `<button class="row${pick ? ' offpick' : ''}" data-act="scout" data-i="${i}"><span class="pos">${e.role}</span><span class="num">${e.num}</span><span class="nm">${esc(e.q.name)}</span><span class="ovr">${ovr(e)}</span><span class="sty">${esc(e.q.style)}</span></button>`;
+    };
+    const lines: [string, (r: string) => boolean][] = [['Goalkeeper', (r) => r === 'GK'], ['Defence', (r) => r === 'CB' || r === 'FB'], ['Midfield', (r) => r === 'DM' || r === 'CM' || r === 'AM'], ['Attack', (r) => r === 'W' || r === 'ST']];
+    const xiRows = lines.map(([name, f]) => { const ps = starters.filter((e) => f(e.role)); return ps.length ? `<h3>${name} <small>${ps.length}</small></h3><div class="rows">${ps.map(row).join('')}</div>` : ''; }).join('');
+    const s = this.sel?.kind === 'scout' ? this.sel : null;
+    this.body.innerHTML = `
+      <div class="tshead">
+        ${this.ltabs()}
+        <div class="ttl">${esc(w.oppName.toUpperCase())}</div>
+        <div class="when">TFC v ${esc(w.oppShort)} · scouting report</div>
+        <div class="count">XI rating <b>${avg}</b> · ${strength}</div>
+      </div>
+      <div class="tsgrid">
+        <div class="tscol">
+          <h3>How they play <small>${esc(sys.name)} · ${esc(sys.shape)}</small></h3>
+          <div class="scoutnote">${esc(PLAN[w.oppSystem] ?? '')}</div>
+          ${xiRows}
+        </div>
+        <div class="tscol">
+          <h3>Men to watch</h3>
+          <div class="watch">${watch.map((e) => `<button class="wcard" data-act="scout" data-i="${all.indexOf(e)}"><b>${ovr(e)}</b><span>${esc(e.q.name)}</span><em>${e.role} · ${esc(e.q.style)}${e.q.traits.length ? ` · ${esc(e.q.traits.map((t) => t.name).join(', '))}` : ''}</em></button>`).join('')}</div>
+          <h3>Bench <small>${all.filter((e) => e.bench).length}</small></h3>
+          <div class="rows">${all.filter((e) => e.bench).map(row).join('') || '<div class="empty">No bench</div>'}</div>
+        </div>
+        <div class="tscol prof">${s ? this.card(s.q, s.role, s.num, null, false, [], 'them') : '<div class="empty big">Tap one of their players to see his profile: his attributes, his traits, his strong foot.</div>'}</div>
+      </div>
+      <div class="tsfoot"><span class="hint">Their side for this match · pick yours on the TFC tab</span>
+        <span class="btns"><button class="ghost" data-act="ltab" data-side="us">◀ Your side</button><button class="kickoff" data-act="kick" ${lineupProblem(this.draft!) ? 'disabled' : ''}>KICK OFF ▶</button></span></div>`;
+  }
+
   private renderLineup() {
     const w = this.w!;
+    if (this.ltab === 'them') { this.renderScout(); return; }
     const lu = this.draft!;
     const res = this.reserves();
     const fitCls = (q: PlayerProfile, role: string) => (role === 'GK' ? (isGK(q) ? 'ok' : 'bad') : ['bad', 'meh', 'ok'][fitsRole(q, role)]);
@@ -294,6 +375,7 @@ export class TeamSheet {
     const outOfPos = Object.entries(lu.xi).filter(([k, q]) => fitsRole(q, FORMATIONS[lu.formation].slots[Number(k)].role) === 0).length;
     this.body.innerHTML = `
       <div class="tshead">
+        ${this.ltabs()}
         <div class="ttl">MATCHDAY SQUAD</div>
         <div class="when">TFC v ${esc(w.oppShort)}</div>
         ${this.formBar(lu.formation, true)}
@@ -443,6 +525,7 @@ export class TeamSheet {
       const k = side === 'us' ? w.homeKeeper! : w.keeper;
       return this.card(k.profile, 'GK', k.profile.shirt ?? 1, null, false, lines, side);
     }
+    if (s.kind === 'scout') return this.card(s.q, s.role, s.num, null, false, lines, side);
     if (s.kind === 'bench' || s.kind === 'prof') return this.card(s.q, (s.q.pos ?? ['CM'])[0], s.q.shirt ?? 0, null, false, lines, side);
     return this.card(s.p.profile, playerRole(w, side, s.p), s.p.num, s.p.fit, !!s.p.yellow, lines, side, s.kind === 'pitch', s.p);
   }
