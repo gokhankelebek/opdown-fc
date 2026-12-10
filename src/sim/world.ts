@@ -879,7 +879,9 @@ export const DIFFICULTIES: Difficulty[] = ['easy', 'normal', 'hard'];
 export const SKILL: Record<Difficulty, { err: number; shot: number; speed: number; tackle: number; keeper: number; read: number; assist: number }> = {
   easy: { err: 1.7, shot: 1.5, speed: 0.93, tackle: 0.72, keeper: 1.4, read: 1.35, assist: 0.14 },
   normal: { err: 1.15, shot: 1.12, speed: 0.98, tackle: 0.92, keeper: 1.1, read: 1.1, assist: 0.08 },
-  hard: { err: 0.85, shot: 0.9, speed: 1.02, tackle: 1.08, keeper: 0.9, read: 0.88, assist: 0.03 },
+  // (Hard a full step up from Normal, as Normal is from Easy: tighter passing and shooting, quicker,
+  //  stronger in the tackle, a sharper keeper, quicker to read the play, and no help with your tackles)
+  hard: { err: 0.7, shot: 0.78, speed: 1.05, tackle: 1.18, keeper: 0.8, read: 0.76, assist: 0 },
 };
 const skill = (w: World) => SKILL[w.match ? w.difficulty ?? 'normal' : 'normal'];
 /** the help your tackles get: none when a second person is playing Rovers (it's you against him, level) */

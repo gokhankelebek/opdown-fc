@@ -759,6 +759,20 @@ the seven cup clubs (with their strength in stars) or **Surprise me**. **TACTICS
 play: **Their usual** (each club's own system), one of the four systems, or a surprise. The card
 on the right shows who and how; their kit and colours are used in the match.
 
+## Hard is properly hard
+
+Hard is now a full step up from Normal, as Normal is from Easy. Rovers pass and shoot more
+accurately, run a little quicker, are stronger in the tackle, have a sharper keeper and read the
+play sooner, and your tackles get no help. With your side played by the computer over 12
+matches:
+
+| | Easy | Normal | Hard |
+|---|---|---|---|
+| expected goals for – against, a match | 2.05 – 0.66 | 1.61 – 0.86 | 0.93 – 1.12 |
+| won – drawn – lost | 10 – 2 – 0 | 6 – 3 – 3 | 1 – 6 – 5 |
+
+(Before, Hard was only 0.3–0.7 expected goals a match tougher than Normal; now it's about 1.)
+
 ## One-on-ones (`npm run oneonone`)
 
 You said Rovers were through on your keeper too often, and when they were, they shot too early.
