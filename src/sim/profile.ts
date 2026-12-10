@@ -60,6 +60,31 @@ export interface PlayerProfile {
   shirt?: number;
   /** the positions he can play (a substitute's; the starters play their slot) */
   pos?: Position[];
+  /** his age in years (when not given, worked out from his game: see ageOf) */
+  age?: number;
+}
+
+/**
+ * How old he is. Set on the profile, or worked out from his game, the same every time: the quick
+ * ones (pace, acceleration) tend to be young, the ones who live on reading the game (positioning,
+ * vision) with the legs gone tend to be older, keepers and the old-fashioned roles (an Anchor, a
+ * Stopper, a Target Man) older still; his name settles the rest. 17 to 36.
+ */
+export function ageOf(p: PlayerProfile): number {
+  if (p.age) return p.age;
+  let h = 17;
+  for (const ch of p.name) h = (h * 33 + ch.charCodeAt(0)) >>> 0;
+  const a = p.attrs;
+  let age = 21 + (h % 11); // (21–31 to start with)
+  const legs = (a.pace + a.acceleration) / 2, head = (a.positioning + a.vision) / 2;
+  if (legs >= 15) age -= 3; else if (legs >= 13) age -= 1;
+  if (head >= 15 && legs <= 11) age += 4; else if (head >= 14) age += 1;
+  if (p.gk) age += 2;
+  const OLD = ['Anchor', 'Stopper', 'Target Man', 'Sweeper Keeper', 'Shot-Stopper', 'Orchestrator', 'Classic No. 10'];
+  const YOUNG = ['Speedster', 'Inside Forward', 'Attacking Wing-back', 'Shadow Striker'];
+  if (OLD.includes(p.style)) age += 2;
+  if (YOUNG.includes(p.style)) age -= 2;
+  return Math.max(17, Math.min(36, age));
 }
 
 export type Position = 'GK' | 'CB' | 'FB' | 'DM' | 'CM' | 'AM' | 'W' | 'ST';

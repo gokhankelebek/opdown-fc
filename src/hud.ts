@@ -1,5 +1,5 @@
 import { HALF_L, HALF_W, PITCH, tuning } from './sim/constants';
-import { headline } from './sim/profile';
+import { ageOf, headline } from './sim/profile';
 import { clockLabel, cycleSystem, FK_FULL, FK_NAMES, PEN_FULL, passLengthFor, systemInfo, type World } from './sim/world';
 import { StatsView } from './statsView';
 import { TeamSheet } from './teamSheet';
@@ -276,7 +276,7 @@ export class Hud {
       const traits = pr.traits.map((t) => `<span class="trait">${t.name}${t.plus ? '+' : ''}</span>`).join('');
       const foot = pr.body.foot === 'L' ? 'Left' : 'Right';
       this.card.innerHTML = `<div class="top"><b>#${hk ? 1 : w.player.num}</b> ${pr.name}${hk ? ' <span class="gktag">GK</span>' : ''}</div>
-        <div class="style">${pr.style} · ${Math.round(pr.body.height * 100)} cm · ${foot}-footed</div>
+        <div class="style">${pr.style} · ${ageOf(pr)} · ${Math.round(pr.body.height * 100)} cm · ${foot}-footed</div>
         <div class="stats">${stats}</div><div class="traits">${traits}</div>
         <div class="energy"><div class="efill"></div></div>`;
       this.energyFill = this.card.querySelector('.efill');

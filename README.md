@@ -759,6 +759,25 @@ the seven cup clubs (with their strength in stars) or **Surprise me**. **TACTICS
 play: **Their usual** (each club's own system), one of the four systems, or a surprise. The card
 on the right shows who and how; their kit and colours are used in the match.
 
+## Ages
+
+Every player has an age, 17 to 36. You'll see it:
+- on his card ("28 years old")
+- in the team-sheet lists, as the grey number before his rating
+- under the player name in the corner during a match
+- with the men to watch
+- as the average age of each XI, yours and theirs
+
+A player's age can be set on his profile. Where it isn't, it's worked out from his game, the
+same every time:
+- the quick ones are young
+- players who live on reading the game, with the legs gone, are older
+- keepers and old-fashioned roles (an Anchor, a Stopper, a Target Man) are older still
+- his name settles the rest
+
+Across every squad the average is about 25.7, like a real top division. For now age is shown
+only; it doesn't change how anyone plays.
+
 ## Scouting the opposition (`node tools/scout.mjs`)
 
 Before kick-off, the team sheet has two tabs: **TFC** (pick your side, as before) and the

@@ -5,7 +5,7 @@
 //    full profile for anyone you pick. You change the shape, swap two men's places, and make
 //    substitutions (the man coming off, then the one going on: made at the next stoppage).
 // The game waits while it's open.
-import { ATTR_GROUPS, overall, squadPool, TRAIT_INFO, type PlayerProfile, type Position } from './sim/profile';
+import { ageOf, ATTR_GROUPS, overall, squadPool, TRAIT_INFO, type PlayerProfile, type Position } from './sim/profile';
 import { ratings, type PlayerLine } from './sim/stats';
 import {
   BENCH_SIZE, canSubNow, cancelSub, clockLabel, defaultLineup, fitsRole, FORMATION_ORDER, FORMATIONS, formationSpots, lineupProblem, MAX_SUBS, MAX_WINDOWS,
@@ -327,7 +327,7 @@ export class TeamSheet {
     const row = (e: typeof all[number]) => {
       const i = all.indexOf(e);
       const pick = this.sel?.kind === 'scout' && this.sel.q === e.q;
-      return `<button class="row${pick ? ' offpick' : ''}" data-act="scout" data-i="${i}"><span class="pos">${e.role}</span><span class="num">${e.num}</span><span class="nm">${esc(e.q.name)}</span><span class="ovr">${ovr(e)}</span><span class="sty">${esc(e.q.style)}</span></button>`;
+      return `<button class="row${pick ? ' offpick' : ''}" data-act="scout" data-i="${i}"><span class="pos">${e.role}</span><span class="num">${e.num}</span><span class="nm">${esc(e.q.name)}</span><span class="age">${ageOf(e.q)}</span><span class="ovr">${ovr(e)}</span><span class="sty">${esc(e.q.style)}</span></button>`;
     };
     const lines: [string, (r: string) => boolean][] = [['Goalkeeper', (r) => r === 'GK'], ['Defence', (r) => r === 'CB' || r === 'FB'], ['Midfield', (r) => r === 'DM' || r === 'CM' || r === 'AM'], ['Attack', (r) => r === 'W' || r === 'ST']];
     const xiRows = lines.map(([name, f]) => { const ps = starters.filter((e) => f(e.role)); return ps.length ? `<h3>${name} <small>${ps.length}</small></h3><div class="rows">${ps.map(row).join('')}</div>` : ''; }).join('');
@@ -337,7 +337,7 @@ export class TeamSheet {
         ${this.ltabs()}
         <div class="ttl">${esc(w.oppName.toUpperCase())}</div>
         <div class="when">TFC v ${esc(w.oppShort)} · scouting report</div>
-        <div class="count">XI rating <b>${avg}</b> · ${strength}</div>
+        <div class="count">XI rating <b>${avg}</b> · average age <b>${(starters.reduce((a, e) => a + ageOf(e.q), 0) / Math.max(1, starters.length)).toFixed(1)}</b> · ${strength}</div>
       </div>
       <div class="tsgrid">
         <div class="tscol">
@@ -347,7 +347,7 @@ export class TeamSheet {
         </div>
         <div class="tscol">
           <h3>Men to watch</h3>
-          <div class="watch">${watch.map((e) => `<button class="wcard" data-act="scout" data-i="${all.indexOf(e)}"><b>${ovr(e)}</b><span>${esc(e.q.name)}</span><em>${e.role} · ${esc(e.q.style)}${e.q.traits.length ? ` · ${esc(e.q.traits.map((t) => t.name).join(', '))}` : ''}</em></button>`).join('')}</div>
+          <div class="watch">${watch.map((e) => `<button class="wcard" data-act="scout" data-i="${all.indexOf(e)}"><b>${ovr(e)}</b><span>${esc(e.q.name)}</span><em>${e.role} · ${ageOf(e.q)} · ${esc(e.q.style)}${e.q.traits.length ? ` · ${esc(e.q.traits.map((t) => t.name).join(', '))}` : ''}</em></button>`).join('')}</div>
           <h3>Bench <small>${all.filter((e) => e.bench).length}</small></h3>
           <div class="rows">${all.filter((e) => e.bench).map(row).join('') || '<div class="empty">No bench</div>'}</div>
         </div>
@@ -368,7 +368,7 @@ export class TeamSheet {
     const pitch = this.pitch(lu.formation, (slot, role) => chip(`x${slot}`, lu.xi[slot], role), chip('g', lu.gk, 'GK'));
     const row = (k: string, q: PlayerProfile) => {
       const pos = (q.pos ?? ['CM'])[0];
-      return `<button class="row${this.lpick === k ? ' offpick' : ''}" data-act="lk" data-k="${k}"><span class="pos">${(q.pos ?? []).slice(0, 2).join('/') || '–'}</span><span class="num">${q.shirt ?? ''}</span><span class="nm">${esc(q.name)}</span><span class="ovr">${overall(q, pos)}</span><span class="sty">${unavailable.has(q.name) ? `<span class="tag out">${unavailable.get(q.name)!.startsWith('injured') ? 'INJURED' : 'BANNED'}</span>` : esc(q.style)}</span></button>`;
+      return `<button class="row${this.lpick === k ? ' offpick' : ''}" data-act="lk" data-k="${k}"><span class="pos">${(q.pos ?? []).slice(0, 2).join('/') || '–'}</span><span class="num">${q.shirt ?? ''}</span><span class="nm">${esc(q.name)}</span><span class="age">${ageOf(q)}</span><span class="ovr">${overall(q, pos)}</span><span class="sty">${unavailable.has(q.name) ? `<span class="tag out">${unavailable.get(q.name)!.startsWith('injured') ? 'INJURED' : 'BANNED'}</span>` : esc(q.style)}</span></button>`;
     };
     const why = lineupProblem(lu);
     const xiAvg = Math.round(Object.entries(lu.xi).reduce((a, [k, q]) => a + overall(q, asPos(FORMATIONS[lu.formation].slots[Number(k)].role)), overall(lu.gk, 'GK')) / 11);
@@ -379,7 +379,7 @@ export class TeamSheet {
         <div class="ttl">MATCHDAY SQUAD</div>
         <div class="when">TFC v ${esc(w.oppShort)}</div>
         ${this.formBar(lu.formation, true)}
-        <div class="count">XI rating <b>${xiAvg}</b>${outOfPos ? ` · <span class="warn">${outOfPos} out of position</span>` : ''}</div>
+        <div class="count">XI rating <b>${xiAvg}</b> · average age <b>${((Object.values(lu.xi).reduce((a, q) => a + ageOf(q), 0) + ageOf(lu.gk)) / 11).toFixed(1)}</b>${outOfPos ? ` · <span class="warn">${outOfPos} out of position</span>` : ''}</div>
       </div>
       <div class="tsgrid">
         <div class="tscol">
@@ -557,7 +557,7 @@ export class TeamSheet {
         <div class="povr"><b>${ovr}</b><span>${pos}</span></div>
       </div>
       <div class="pbody">
-        <span><b>${Math.round(b.height * 100)}</b> cm</span><span><b>${b.mass}</b> kg</span><span>${b.foot === 'R' ? 'Right' : 'Left'}-footed</span><span class="stars" title="Weak foot">Weak foot ${stars}</span>
+        <span><b>${ageOf(prof)}</b> years old</span><span><b>${Math.round(b.height * 100)}</b> cm</span><span><b>${b.mass}</b> kg</span><span>${b.foot === 'R' ? 'Right' : 'Left'}-footed</span><span class="stars" title="Weak foot">Weak foot ${stars}</span>
         ${yellow ? '<span class="bk"><i class="cardy"></i>Booked</span>' : ''}${p && (p.limpT ?? 0) > 0 ? '<span class="bk"><i class="knock">✚</i>Carrying a knock</span>' : ''}
       </div>
       ${fit !== null ? `<div class="pfit"><span>Fitness</span><span class="fitbig"><i style="width:${Math.round(fit * 100)}%" class="${fit > 0.85 ? 'hi' : fit > 0.72 ? 'mid' : 'lo'}"></i></span><b>${Math.round(fit * 100)}%</b></div>` : ''}
