@@ -73,6 +73,18 @@ const put = (p: Player, x: number, y: number, vx = 0, vy = 0) => { p.x = x; p.y 
   check(!w.dropAt, 'and the mark goes once it\'s down');
 }
 
+// 4b. a pass along the floor, a little chip, a bounce: no landing mark (only a ball really in the air)
+{
+  for (const [name, vy, vz] of [['along the floor', 14, 0], ['a little chip', 14, 3.5], ['a bounce', 9, 2.5]] as const) {
+    const w = stage();
+    const r = man(w, 9); put(r, 0, 20); w.player = r;
+    const b = w.ball; b.x = 0; b.y = 0; b.z = 0.1; b.vx = 0; b.vy = vy; b.vz = vz; b.struck = true; w.lastKick = 'pass'; w.passTarget = r;
+    let shown = 0;
+    for (let i = 0; i < 60; i++) { step(w, idle); if (w.dropAt) shown++; }
+    check(shown === 0, `${name}: no landing mark`);
+  }
+}
+
 // 5. your lofted pass to a man who can't get there: you go to the one who can, and it's his
 {
   const w = stage();

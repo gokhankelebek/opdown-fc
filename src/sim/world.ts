@@ -1546,9 +1546,14 @@ export function interceptTime(p: Player, path: PathPoint[]) {
   return Math.max(last.t, Math.max(0, d - reach) / ts + turn);
 }
 
-/** where a ball in the air will come down (the first point of its path back under head height) */
+/** where a ball really in the air will come down: the first point after its highest that's back
+ *  under head height. Only for a ball that goes over head height and is still a while from coming
+ *  down (a pass that just clears the grass, or a bounce, isn't marked) */
 function dropOf(path: PathPoint[]) {
-  for (const q of path) if (q.t > 0 && q.z < 1.9) return { x: q.x, y: q.y };
+  let top = 0, ti = 0;
+  for (let i = 0; i < path.length; i++) if (path[i].z > top) { top = path[i].z; ti = i; }
+  if (top < 2.5) return null;
+  for (let i = ti; i < path.length; i++) if (path[i].z < 1.9) return path[i].t >= 0.3 ? { x: path[i].x, y: path[i].y } : null;
   return null;
 }
 
@@ -1577,7 +1582,7 @@ function autoSwitch(w: World, input: InputState) {
   w.steerT = il > 0.3 ? w.steerT + DT : 0;
   // the path, the drop point of a high ball, and who a press would give you (for the markers)
   const path = ballPath(b);
-  const high = !held(w) && (b.z > 2 || b.vz > 4) && !w.oppCarrier;
+  const high = !held(w) && (b.z > 0.3 || b.vz > 3) && !w.oppCarrier;
   w.dropAt = high ? dropOf(path) : null;
   if (Math.round(w.t / DT) % 6 === 0 || !w.nextMan || w.nextMan === p) {
     const order = held(w) && !w.oppCarrier ? [] : switchOrder(w, path).filter((t) => t !== p);
