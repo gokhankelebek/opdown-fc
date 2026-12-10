@@ -933,7 +933,7 @@ export class GameScene {
     // the man a switch would give you, and where a high ball comes down
     const nm = this.shot === 'live' && !w.setPiece && !w.throwIn ? w.nextMan : null;
     this.nextMark.visible = !!nm && nm !== p;
-    if (nm) { this.nextMark.position.set(nm.x, 0.019, -nm.y); this.nextMark.rotation.z = this.clock * 0.8; this.nextMark.scale.setScalar(rs); }
+    if (nm) { this.nextMark.position.set(nm.x, 0.019, -nm.y); this.nextMark.scale.setScalar(rs); }
     const da = this.shot === 'live' ? w.dropAt : null;
     this.dropMark.visible = !!da;
     if (da) { this.dropMark.position.set(da.x, 0.023, -da.y); this.dropMark.scale.setScalar(1 + Math.sin(this.clock * 10) * 0.06); }

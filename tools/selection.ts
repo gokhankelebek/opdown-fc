@@ -73,6 +73,23 @@ const put = (p: Player, x: number, y: number, vx = 0, vy = 0) => { p.x = x; p.y 
   check(!w.dropAt, 'and the mark goes once it\'s down');
 }
 
+// 4a. the mark stays put while the ball's in the air (with curl on it too): no shimmer
+{
+  for (const spin of [0, 3]) {
+    const w = stage();
+    const b = w.ball; b.x = -10; b.y = -20; b.z = 0.2; b.vx = 4; b.vy = 20; b.vz = 14; b.spin = spin; b.struck = true; w.lastTouch = 'them';
+    let prev: { x: number; y: number } | null = null, worst = 0, frames = 0, gone = false, back = false;
+    for (let i = 0; i < 240; i++) {
+      step(w, idle);
+      const d = w.dropAt;
+      if (d) { frames++; if (gone) back = true; if (prev) worst = Math.max(worst, Math.hypot(d.x - prev.x, d.y - prev.y)); prev = { ...d }; }
+      else if (frames) gone = true;
+    }
+    check(frames > 60 && worst < 0.01 && !back, `${spin ? 'a curling' : 'a'} long ball: the mark shows ${frames} frames and never moves (${worst.toFixed(3)} m) or blinks`);
+    if (prev) { const land = { x: b.x, y: b.y }; void land; }
+  }
+}
+
 // 4b. a pass along the floor, a little chip, a bounce: no landing mark (only a ball really in the air)
 {
   for (const [name, vy, vz] of [['along the floor', 14, 0], ['a little chip', 14, 3.5], ['a bounce', 9, 2.5]] as const) {

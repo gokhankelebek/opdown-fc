@@ -240,8 +240,12 @@ export interface World {
   switchCool: number;
   /** who your switch button would put you on now (the marker over his head) */
   nextMan: Player | null;
+  /** when the marked next man last changed */
+  nextManT?: number;
   /** a high ball: where it'll come down (the marker on the grass) */
   dropAt: { x: number; y: number } | null;
+  /** the kick the landing mark belongs to */
+  dropKick?: number;
   /** your switch presses in a row: the order they go down, and where you've got to */
   switchCycle: { list: Player[]; i: number; t: number } | null;
   /** how long you've been steering the man you're on (seconds), for the switch to respect */
@@ -1546,23 +1550,54 @@ export function interceptTime(p: Player, path: PathPoint[]) {
   return Math.max(last.t, Math.max(0, d - reach) / ts + turn);
 }
 
-/** where a ball really in the air will come down: the first point after its highest that's back
- *  under head height. Only for a ball that goes over head height and is still a while from coming
- *  down (a pass that just clears the grass, or a bounce, isn't marked) */
-function dropOf(path: PathPoint[]) {
-  let top = 0, ti = 0;
-  for (let i = 0; i < path.length; i++) if (path[i].z > top) { top = path[i].z; ti = i; }
-  if (top < 2.5) return null;
-  for (let i = ti; i < path.length; i++) if (path[i].z < 1.9) return path[i].t >= 0.3 ? { x: path[i].x, y: path[i].y } : null;
+/** where a ball really in the air will come down: flown step by step the way the game flies it,
+ *  the exact spot after its highest point where it's back under head height (1.9 m). Only for a
+ *  ball that goes over 2.5 m (a pass that just clears the grass, or a bounce, isn't marked) */
+function dropOf(b: Ball): { x: number; y: number; t: number } | null {
+  let x = b.x, y = b.y, z = b.z, vx = b.vx, vy = b.vy, vz = b.vz, spin = b.spin, top = z;
+  for (let i = 1; i <= 300; i++) {
+    const sp = len(vx, vy);
+    if (sp > 0.5 && spin !== 0) { const rx = vy / sp, ry = -vx / sp; vx += rx * spin * DT; vy += ry * spin * DT; }
+    vz -= GRAVITY * DT;
+    const d = 1 - tuning.airDrag * DT; vx *= d; vy *= d;
+    spin *= 1 - tuning.spinDecayAir * DT;
+    const px = x, py = y, pz = z;
+    x += vx * DT; y += vy * DT; z += vz * DT;
+    top = Math.max(top, z);
+    if (vz < 0 && z < 1.9) {
+      if (top < 2.5 || pz < 1.9) return null;
+      const f = (pz - 1.9) / (pz - z || 1); // (between the two steps, exactly where it passes 1.9 m)
+      return { x: px + (x - px) * f, y: py + (y - py) * f, t: (i - 1 + f) * DT };
+    }
+  }
   return null;
+}
+
+/** keep the landing mark where it is unless the ball's flight has really changed (no shimmer) */
+function updateDrop(w: World, high: boolean) {
+  const b = w.ball;
+  const d = high ? dropOf(b) : null;
+  const cur = w.dropAt;
+  if (!d) {
+    // it's coming down (or touched): the mark stays until it's under head height, then goes
+    if (cur && (high || b.z > 1.9) && b.vz < 0 && w.dropKick === w.kickId && !held(w)) return;
+    w.dropAt = null;
+    return;
+  }
+  if (cur && w.dropKick === w.kickId && len(d.x - cur.x, d.y - cur.y) < 0.8) return;
+  if (!cur && d.t < 0.3) return;
+  w.dropAt = { x: d.x, y: d.y }; w.dropKick = w.kickId;
 }
 
 /** your men in the order your switch button takes them: best placed first */
 function switchOrder(w: World, path: PathPoint[]): Player[] {
+  return scoredOrder(w, path).map((e) => e.t);
+}
+function scoredOrder(w: World, path: PathPoint[]) {
   const d = w.oppCarrier && w.opp.includes(w.oppCarrier) ? w.oppCarrier : null;
   const ok = (t: Player) => t !== w.throwBan && t.stunT <= 0;
   const score = (t: Player) => (d ? cutOffTime(t, d, -HALF_L) : interceptTime(t, path));
-  return w.team.filter(ok).map((t) => ({ t, s: score(t) })).sort((a, b2) => a.s - b2.s).map((e) => e.t);
+  return w.team.filter(ok).map((t) => ({ t, s: score(t) })).sort((a, b2) => a.s - b2.s);
 }
 
 /** put you on t (the game's choice, not your button): remembers who you came off */
@@ -1582,11 +1617,17 @@ function autoSwitch(w: World, input: InputState) {
   w.steerT = il > 0.3 ? w.steerT + DT : 0;
   // the path, the drop point of a high ball, and who a press would give you (for the markers)
   const path = ballPath(b);
-  const high = !held(w) && (b.z > 0.3 || b.vz > 3) && !w.oppCarrier;
-  w.dropAt = high ? dropOf(path) : null;
+  updateDrop(w, !held(w) && (b.z > 0.3 || b.vz > 3) && !w.oppCarrier);
   if (Math.round(w.t / DT) % 6 === 0 || !w.nextMan || w.nextMan === p) {
-    const order = held(w) && !w.oppCarrier ? [] : switchOrder(w, path).filter((t) => t !== p);
-    w.nextMan = order[0] ?? null;
+    // (not while you're on the ball, dribbling it from touch to touch, nor while your pass is on its way to him)
+    const mine = !w.oppCarrier && (held(w) || (!b.struck && len(b.x - p.x, b.y - p.y) < 1.8) || (!!w.passTarget && b.struck));
+    const order = mine ? [] : scoredOrder(w, path).filter((e) => e.t !== p);
+    // (the marked man changes only for one clearly better, and not twice in half a second: it doesn't
+    //  hop between two level men as the ball flies)
+    const now = order.find((e) => e.t === w.nextMan);
+    const held2 = now && (w.t - (w.nextManT ?? -9) < 0.5 || now.s < order[0].s + 0.35);
+    const pick = !order.length ? null : held2 ? now!.t : order[0].t;
+    if (pick !== w.nextMan) { w.nextMan = pick; w.nextManT = w.t; }
   }
   if (w.switchCycle && w.t - w.switchCycle.t > 1.2) w.switchCycle = null;
 
@@ -1651,6 +1692,9 @@ function manualSwitch(w: World) {
   if (!cyc || w.t - cyc.t > 1.2) {
     const order = switchOrder(w, ballPath(b)).filter((t) => t !== w.player);
     if (!order.length) return;
+    // (the first press gives you the man that's marked: what you see is what you get)
+    const nm = w.nextMan;
+    if (nm && nm !== w.player && order.includes(nm)) { order.splice(order.indexOf(nm), 1); order.unshift(nm); }
     cyc = { list: order, i: 0, t: w.t };
   } else {
     cyc.i = (cyc.i + 1) % cyc.list.length;
