@@ -759,6 +759,24 @@ Compared with Barcelona–Manchester City broadcast pictures:
 - `lab/poselab.html` (with `node lab/shoot.mjs <set>`): a row of players in one pose sequence,
   seen from the side (run, jog, kick, windup), for checking the animation.
 
+## Rovers defend with one man on the ball (`npm run crowd`)
+
+When you ran at Rovers with the ball, two or three of them could end up chasing you at once (the
+men you'd beaten kept running after the ball), which left your team-mates free. Now they defend
+like a good side:
+
+- **One man on the ball, one covering.** Whoever's goal side of you and close engages you, even
+  if that's the covering man you've run into; another sits behind him on the inside. On a pressing
+  trigger two go; a third only to pin you against the touchline.
+- **Beaten men get back into shape.** Once someone's in front of you, the men you've already gone
+  past stop chasing the ball and run back into their own channels behind it. With nobody in front,
+  one of them (the nearest) chases back; near their goal a man you've only just gone past still
+  tries to get back at you.
+- **Measured** with the computer playing your side, half the matches dribbling at them, 16 matches:
+  three or more Rovers going at your man fell from 5.0% of the time to 1.9%, and long spells from
+  7.6 to 2.6 a match. They're harder to break down too: the dribbling side's goals went from 2.3 to
+  1.6 a match. On Normal your chances dropped (xG 1.61 → 1.08 a match) while theirs stayed the same.
+
 ## Picking your opponent
 
 For a single match (**QUICK MATCH**), **OPPONENT** on the title screen picks the club: any of

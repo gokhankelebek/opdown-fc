@@ -47,6 +47,7 @@
     "screens": "node tools/screens.mjs",
     "twoplayer": "tsx tools/twoplayer.ts",
     "rollback": "tsx tools/rollback.ts",
+    "crowd": "tsx tools/crowd.ts",
     "attack": "tsx tools/attack.ts",
     "fatigue": "tsx tools/fatigue.ts",
     "difficulty": "tsx tools/difficulty.ts",

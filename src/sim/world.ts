@@ -2782,7 +2782,7 @@ function goalSide(x: number, y: number, d: number) {
 }
 
 /** your player who has the ball at his feet, if any */
-function ourCarrier(w: World): Player | null {
+export function ourCarrier(w: World): Player | null {
   const b = w.ball;
   if (b.struck || held(w) || w.oppCarrier || b.z > 0.6) return null;
   return len(b.x - w.player.x, b.y - w.player.y) < w.player.ph.dribbleRange + 0.6 ? w.player : null;
@@ -3028,7 +3028,8 @@ function stepOpponents(w: World) {
   let cover: Player | null = null, coverAt: { x: number; y: number } | null = null;
   if (w.match && carrier && pressers.size && !held(w)) {
     const first = [...pressers][0];
-    coverAt = coverSpot(first, GOAL);
+    // (if the first man is level or beaten, cover off the carrier: off the first man would be on top of the ball)
+    coverAt = first.y > carrier.y + 1 ? coverSpot(first, GOAL) : goalSide(carrier.x, carrier.y, 6);
     let bd = 16;
     for (const d of w.opp) {
       if (pressers.has(d) || chaser === d || d.stunT > 0 || themXI(w)[d.slot]?.role === 'ST') continue;
@@ -3108,7 +3109,7 @@ function stepOpponents(w: World) {
       if (beaten) {
         const lead = Math.min(0.5, dc / 12);
         const g = goalSide(carrier.x + carrier.vx * lead, carrier.y + carrier.vy * lead, 2.5);
-        tx = g.x; ty = g.y; d.why = 'recover';
+        tx = g.x; ty = g.y; d.why = 'chase back';
         // beaten: if he can still reach it he'll stick a leg in (or slide) from behind (that's where fouls come from)
         engaged = true;
       } else if (dc > jockeyDist(d, carrier) + 4) {
@@ -3185,7 +3186,7 @@ function stepOpponents(w: World) {
     // (and a man sprinting back to get behind the ball, or wanting to, turns and runs: it's quicker)
     let fx = b.x - d.x, fy = b.y - d.y;
     const nearBall = len(fx, fy) < 15 && sp < topSpeed(d) * 0.9;
-    const wantsBack = d.why === 'recover' || d.why === 'outlet' || (len(d.tgtX - d.x, d.tgtY - d.y) > 6 && ((d.tgtX - d.x) * fx + (d.tgtY - d.y) * fy) < 0);
+    const wantsBack = d.why === 'recover' || d.why === 'chase back' || d.why === 'outlet' || (len(d.tgtX - d.x, d.tgtY - d.y) > 6 && ((d.tgtX - d.x) * fx + (d.tgtY - d.y) * fy) < 0);
     if (wantsBack && len(fx, fy) > 5) { fx = d.tgtX - d.x; fy = d.tgtY - d.y; }
     else if (sp > 4 && !nearBall && (fx * d.vx + fy * d.vy) < 0) { fx = d.vx; fy = d.vy; }
     const fl = len(fx, fy) || 1;
@@ -7177,7 +7178,35 @@ function blockSpot(w: World, d: Player) {
 }
 
 /** who goes at your carrier: the two nearest (not the centre-backs, unless you're in their zone) while the press is on, otherwise only the man whose zone you've entered */
+/**
+ * Who goes at their man on the ball. A good side has ONE man on the ball and one covering (two on a
+ * press trigger): whoever's goal side and close engages him, and the men he's already gone past
+ * stop chasing the ball and get back into the shape (only one chases back, and only while nobody's
+ * in front of him). Three round the ball leave a man free a pass away.
+ */
 function matchPressers(w: World, c: Player) {
+  const out = pickPressers(w, c);
+  const cand = w.opp.filter((d) => d.stunT <= 0).sort((d1, d2) => len(d1.x - c.x, d1.y - c.y) - len(d2.x - c.x, d2.y - c.y));
+  const ahead = (d: Player) => d.y > c.y + 0.3;
+  const front = cand.find((d) => ahead(d) && len(d.x - c.x, d.y - c.y) < 4.5);
+  const cap = w.oppPressT > 0 ? Math.min(2, sys(w).pressers) + (Math.abs(c.x) > HALF_W - 12 && sys(w).pressers > 2 ? 1 : 0) : 2;
+  if (front) {
+    const keep = out.filter(ahead);
+    if (!keep.includes(front)) keep.unshift(front);
+    // (near their goal a man he's only just gone past still gets back at him: the front man and him)
+    if (c.y > HALF_L - 30 && keep.length < 2) {
+      const just = out.find((d) => !ahead(d) && len(d.x - c.x, d.y - c.y) < 2.5);
+      if (just) keep.push(just);
+    }
+    return keep.slice(0, cap);
+  }
+  // nobody in front of him: the goal-side ones (if any further off) and the nearest man behind him
+  const keep = out.filter(ahead);
+  const behind = out.filter((d) => !ahead(d));
+  if (behind.length) keep.push(behind[0]);
+  return keep.slice(0, cap);
+}
+function pickPressers(w: World, c: Player) {
   const out: Player[] = [];
   const cand = w.opp.filter((d) => d.stunT <= 0).sort((d1, d2) => len(d1.x - c.x, d1.y - c.y) - len(d2.x - c.x, d2.y - c.y));
   const zoneR = (d: Player) => {
@@ -7188,11 +7217,16 @@ function matchPressers(w: World, c: Player) {
     return r;
   };
   if (w.oppPressT > 0) {
+    // two go at him; a third only to pin him against the touchline (anywhere else it leaves a man
+    // free a pass away). And once one's goal side of him, a man he's already gone past doesn't
+    // chase the ball: he gets back into the shape
+    const cap = Math.abs(c.x) > HALF_W - 12 ? sys(w).pressers : Math.min(2, sys(w).pressers);
     for (const d of cand) {
       const z = blockSpot(w, d);
       if (themXI(w)[d.slot]?.role === 'CB' && len(c.x - z.x, c.y - z.y) > zoneR(d)) continue; // centre-backs hold the line
+      if (d.y < c.y - 1 && out.some((o) => o.y > c.y)) continue;
       out.push(d);
-      if (out.length >= sys(w).pressers) break;
+      if (out.length >= cap) break;
     }
     return out;
   }
@@ -7221,18 +7255,25 @@ function matchPressers(w: World, c: Player) {
       const zm = out[0];
       const zBeaten = !!zm && zm.y < c.y - 0.5;
       const zBetter = !!zm && !zBeaten && len(zm.x - c.x, zm.y - c.y) <= len(d.x - c.x, d.y - c.y) + 1;
-      if (!zBetter) { if (zm && !zBeaten) out.length = 0; out.unshift(d); }
+      // (a beaten zone man only keeps chasing if the new one is still a way off)
+      if (!zBetter) { if (zm && (!zBeaten || len(d.x - c.x, d.y - c.y) < 6)) out.length = 0; out.unshift(d); }
     }
   }
   // nobody near, but someone's just been left behind by him: he chases him (and may haul him down)
   if (!out.length || len(out[0].x - c.x, out[0].y - c.y) > 10) {
     const d = cand.find((d) => !out.includes(d) && len(d.x - c.x, d.y - c.y) < 6);
     if (d) out.push(d);
-  } else {
-    // a man he's only just gone past, right at his shoulder, still tries to get back at him
+  } else if (out[0].y < c.y + 1 || len(out[0].x - c.x, out[0].y - c.y) > 5) {
+    // a man he's only just gone past, right at his shoulder, still tries to get back at him: but only
+    // while nobody's goal side and close to him (when there is, he gets back into shape instead, and
+    // the ball has one man on it and one covering, not three)
     const d = cand.find((d) => !out.includes(d) && d.y < c.y && len(d.x - c.x, d.y - c.y) < 2.5);
     if (d) out.push(d);
   }
+  // one man on the ball: once someone's goal side and close to him, the ones he's already beaten
+  // stop chasing it and get back into the shape (behind the ball, in their own channels)
+  const front = out.find((d) => d.y > c.y + 0.5 && len(d.x - c.x, d.y - c.y) < 5);
+  if (front) return out.filter((d) => d === front || d.y >= c.y - 0.5);
   return out;
 }
 
