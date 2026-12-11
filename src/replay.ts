@@ -33,6 +33,8 @@ export class Recorder {
     if (this.buf.length > this.seconds * 60) this.buf.shift();
   }
   clear() { this.buf.length = 0; }
+  /** forget step n and after (they're being played again, online, after a late input) */
+  dropFrom(n: number) { while (this.buf.length && this.buf[this.buf.length - 1].n >= n) this.buf.pop(); }
   /** the steps from..to (absolute step numbers), as far as we still have them */
   range(from: number, to: number) { return this.buf.filter((s) => s.n >= from && s.n <= to); }
 }

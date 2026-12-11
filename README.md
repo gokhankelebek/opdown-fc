@@ -253,9 +253,9 @@ The 👥 chip (top right) picks who's playing:
   (player 1 stays on the keyboard). Either button starts the rematch at full time.
 - **Online · host a match** (title screen → Players, or the 👥 chip): you are TFC and get a 4-letter code and a
   **join link** (Copy link). Send the link to the other player.
-- **Online · join**: open the link (straight in, nothing to type), or type the code. You are Rovers. The host's
-  computer plays the match; yours sends your stick and button and draws the host's match (score, clock, replays,
-  weather, the full-time stats all follow the host's).
+- **Online · join**: open the link (straight in, nothing to type), or type the code. You are Rovers. Both computers
+  play the match (see *How online works*): your man answers your stick straight away, as on your own. The host's
+  choices (opponent, length, weather, line-ups) are the match's; your keys for those do nothing.
 - **Lobby**: the host waits on the title screen; it says when player 2 is in, and the guest's screen says
   *Waiting for the host to start the match*, then *The host is picking his team*. The host picks **Quick match** and
   you kick off together. (If someone joins mid-match, he joins that match.)
@@ -263,8 +263,10 @@ The 👥 chip (top right) picks who's playing:
 - **Dropped line**: if the guest's Wi-Fi drops, his game says *reconnecting* and tries again by itself every two
   seconds for a minute and a half; the host keeps his place (the computer plays Rovers meanwhile) and sends him the
   whole match again when he's back. Quiet for 6 seconds counts as gone.
-- **Line speed**: the 👥 chip shows the round trip in ms on both computers (⚠ on the host's if nothing has come from
-  the guest for a second).
+- **Line speed**: the 👥 chip shows the round trip in ms on both computers, and **direct** or **relay**. ⚠ when
+  one game has had to wait for the other in the last few seconds (or, on the host's, nothing has come from the
+  guest for a second).
+- **Intro and goal replays**: either player can skip them; they're skipped on both screens.
 
 Player 2 is always on the Rovers man with the ball, the man a pass is for, or the man nearest it (a light blue
 ring; white while he winds up a shot). With the ball: tap to pass to the team-mate most in line with your stick
@@ -272,16 +274,39 @@ ring; white while he winds up a shot). With the ball: tap to pass to the team-ma
 the ball to tackle (a slide from a little further out). The computer still runs the rest of Rovers, their
 keeper, their set pieces and throw-ins, and their substitutions.
 
-How online works: a direct browser-to-browser link (WebRTC) set up through PeerJS's free matchmaking server, so
-there's no game server to run. The host's world is mirrored to the guest step by step: only the fields that
-changed are sent (about 230 KB/s; maps such as the match stats go whole when they change), as text in 5,000-character pieces (`src/net/sync.ts`, `src/net/online.ts`).
-If the guest goes quiet for 4 seconds the host's Rovers go back to the computer. A very strict network (some
-school or office Wi-Fi) can block the link: then try a home connection or a phone hotspot.
+How online works (**rollback**, as fighting games do it): a direct browser-to-browser link (WebRTC) set up
+through PeerJS's free matchmaking server, so there's no game server to run.
 
-Tests: `npm run twoplayer` (player 2's control in the sim), `npm run netsync` (a whole match mirrored and compared
-at every step), `node tools/online.mjs` (two headless browsers: hosting from the title screen, joining from the link, the lobby,
-a rematch started by the guest, a cut line and the reconnect; linked through a local PeerJS server; needs
-`npm i peer` in `/tmp/peersrv`).
+- **Both computers run the match.** The simulation is exactly repeatable, so the only thing that crosses the
+  line each step is the two players' sticks and buttons: 2 bytes each, about 3 KB/s. (Before, the host's
+  computer played the match and streamed it to the guest, about 55 KB/s, and the guest's own man reacted only
+  after a round trip plus smoothing: on a weak line, a third of a second or more.)
+- **Your own input** goes in 2 steps (33 ms) late on both computers, the same for both players; that hides a
+  short line completely. For the other player's input, when it hasn't arrived yet, your game carries on with
+  his last one; when it arrives and it was different, your game goes back to that step and plays forward again
+  in the same frame (from a copy of the match it keeps for every recent step). You see the corrected picture
+  at once; sounds and captions go only with a step's first playing.
+- **Its own channel.** Inputs go on a channel where a lost or late packet never holds up the next, and every
+  packet repeats everything the other side hasn't confirmed, so a lost one costs nothing. The match state and
+  messages go on an orderly second channel.
+- **Starting together.** When the host kicks off (and whenever he's been in his menus, team sheet or changed
+  something with a key) his game sends the whole match, exactly (about 70 KB, once), and both start from it.
+- **Checked.** Every half second each game sends a fingerprint of the match; if they ever differ the guest
+  is started again from the host's match. The clocks are kept in step: the game that's ahead slows a little.
+- **Waiting**: if a line is so slow that one game gets 14 steps (a quarter of a second) ahead, it waits;
+  "Waiting for … game" shows if that lasts.
+
+Files: `src/net/rollback.ts` (inputs, guesses, going back and playing again), `src/net/state.ts` (copying,
+putting back, sending and fingerprinting the whole match), `src/net/online.ts` (the link). If the guest goes
+quiet for 6 seconds the host's Rovers go back to the computer. A very strict network (some school or office
+Wi-Fi) can block the link: then try a home connection or a phone hotspot.
+
+Tests: `npm run twoplayer` (player 2's control in the sim), `npm run rollback` (two copies of a minute's match
+over pretend lines: same Wi-Fi, across town, a bad line with 5% lost, far away at 110 ms; they must never drift
+apart, end exactly the same, and hardly wait), `node tools/online.mjs` (two headless browsers: hosting from the
+title screen, joining from the link, the lobby, both copies agreeing, a difference caught and put right, a
+rematch started by the guest, a cut line and the reconnect; `DELAY=80` for a slow line; linked through a local
+PeerJS server; needs `npm i peer` in `/tmp/peersrv`).
 
 ## Cameras (1–6, V, zoom, tilt, turn)
 
@@ -733,24 +758,6 @@ Compared with Barcelona–Manchester City broadcast pictures:
   front, which looked like arms raised from above.
 - `lab/poselab.html` (with `node lab/shoot.mjs <set>`): a row of players in one pose sequence,
   seen from the side (run, jog, kick, windup), for checking the animation.
-
-## Online: an unsteady line (`npm run netsmooth`, `npm run netsync`)
-
-- **Less on the wire.** The host sends about 30 pictures a second (not 60), each with only what
-  changed: positions and facing to the centimetre, speeds to 0.1 m/s, field names as short codes
-  (sent once), and the computer players' planning, fitness and the stats only every 12 steps.
-  About 1.7 KB a picture, roughly 55 KB/s (was 3.7 KB, 60 a second: 220 KB/s).
-- **Never far ahead.** The guest says which picture he's had; the host stays at most 8 pictures
-  (about a quarter of a second) ahead and skips sends when the line is backed up (the next one
-  carries every change). Before, up to half a megabyte could queue: seconds of lag on weak Wi-Fi.
-- **Smoothed on the guest's side.** Pictures are kept a moment and played out evenly by the
-  host's clock instead of the moment they land; how long follows how unsteady the line has been
-  (20–200 ms). Between pictures everyone keeps moving at their speed. On a made-up line with
-  stalls of up to 120 ms: the biggest jump on screen goes from 165 ms to 33 ms, for about 90 ms
-  more delay.
-- **The chip shows the line:** round trip, **direct** or **relay** (through PeerJS's free relay
-  server: slow; on the same Wi-Fi it should say direct), and on the guest's side the smoothing
-  (+40 ms). ⚠ when pictures keep arriving too late.
 
 ## Picking your opponent
 

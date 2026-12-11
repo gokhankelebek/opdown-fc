@@ -36,6 +36,8 @@ export interface Player {
   energy: number;
   /** how sharply he has been turning lately (radians, fades over ~0.3 s): drives heavy touches */
   turnHeat: number;
+  /** which way he was facing last step */
+  pfx?: number; pfy?: number;
   /** smoothed direction he's been running (which foot he can kick with depends on it) */
   runDx: number; runDy: number;
   /** formation spot relative to the ball (x across, y towards the goal) */
@@ -97,6 +99,8 @@ export interface Ball {
 
 export interface SubRec { minute: string; off: { num: number; name: string }; on: { num: number; name: string }; keeper: boolean }
 export interface SubState {
+  /** when the manager last looked at his changes (a minute of the match) */
+  seenTick?: number;
   bench: PlayerProfile[];
   used: number;
   /** stoppages at which changes were made (half time doesn't count): three at most */
@@ -250,6 +254,12 @@ export interface World {
   switchCycle: { list: Player[]; i: number; t: number } | null;
   /** how long you've been steering the man you're on (seconds), for the switch to respect */
   steerT: number;
+  /** what the sim used to keep outside the world (all in it now, so it saves and loads exactly):
+   *  when the ball last hit the woodwork, the back lines this step, the zonal marks this step, the stoppage count */
+  woodT?: number;
+  lineCache?: Record<string, { t: number; L: number; spots: Map<Player, { x: number; y: number }> }>;
+  zoneMarks?: { t: number; map: Map<Player, Player> };
+  stopId?: { id: number; dead: boolean };
   /** a man clean through on a keeper (theirs on yours, yours on theirs): the keeper comes out */
   soloThem?: boolean; soloUs?: boolean;
   /** the man the game last took you off, and when (it won't hand him straight back on a whim) */
@@ -700,13 +710,13 @@ function newSubs(bench: PlayerProfile[]): SubState {
   return { bench: [...bench], used: 0, windows: 0, windowAt: -99, log: [], pending: [], off: [], injured: [] };
 }
 
-let prevFx = new WeakMap<Player, { x: number; y: number }>();
-/** remember how sharply he's turning and which way he's been running */
+/** remember how sharply he's turning and which way he's been running (all of it kept on the player:
+ *  the match state is everything in the world, so it can be saved and put back exactly online) */
 function trackTurning(p: Player) {
-  const prev = prevFx.get(p) ?? { x: p.fx, y: p.fy };
-  const c = clamp(prev.x * p.fx + prev.y * p.fy, -1, 1);
+  const px = p.pfx ?? p.fx, py = p.pfy ?? p.fy;
+  const c = clamp(px * p.fx + py * p.fy, -1, 1);
   p.turnHeat = p.turnHeat * Math.exp(-DT / 0.3) + Math.acos(c);
-  prevFx.set(p, { x: p.fx, y: p.fy });
+  p.pfx = p.fx; p.pfy = p.fy;
   const sp = len(p.vx, p.vy);
   if (sp > 1.5) {
     const k = Math.min(1, DT / 0.45);
@@ -2599,8 +2609,7 @@ function stepKeeper(w: World, mates: Player[], giveControl: boolean, manual?: { 
 
 const POST_R = 0.06;
 /** when the ball last came off the woodwork (so a goal straight after is called 'in off the post') */
-const woodT = new WeakMap<World, number>();
-const inOff = (w: World) => w.t - (woodT.get(w) ?? -9) < 0.6;
+const inOff = (w: World) => w.t - (w.woodT ?? -9) < 0.6;
 /** the ball against the posts and the crossbar during the last step: bounce it off, and say so */
 function hitWoodwork(w: World): boolean {
   const b = w.ball;
@@ -2636,7 +2645,7 @@ function hitWoodwork(w: World): boolean {
       b.vx -= 1.6 * vn * nx; b.vy -= 1.6 * vn * ny;
       b.spin *= 0.4;
       w.events.push('post');
-      woodT.set(w, w.t);
+      w.woodT = w.t;
       say(w, 'OFF THE POST!');
       return true;
     }
@@ -2649,7 +2658,7 @@ function hitWoodwork(w: World): boolean {
         b.vy = -b.vy * 0.6;
         b.vz = cz < gh ? -Math.abs(b.vz) * 0.5 - 1 : Math.abs(b.vz) * 0.5 + 0.5;
         w.events.push('post');
-        woodT.set(w, w.t);
+        w.woodT = w.t;
         say(w, end > 0 ? 'CROSSBAR!' : 'OFF THE BAR!');
         return true;
       }
@@ -7418,11 +7427,9 @@ const ROVERS_4231: Record<number, Slot> = {
 // The man who steps out to the ball, the cover, and the men marking in the box are worked out
 // separately; everyone else in the line stands here.
 // ---------------------------------------------------------------------------------------------
-const lineCache = new WeakMap<World, Record<string, { t: number; L: number; spots: Map<Player, { x: number; y: number }> }>>();
 /** the back line's height (in that side's own frame: its goal at -HALF_L), and each man's spot (world) */
 export function lineInfo(w: World, side: Side) {
-  let c = lineCache.get(w);
-  if (!c) { c = {}; lineCache.set(w, c); }
+  const c = (w.lineCache ??= {});
   const hit = c[side];
   if (hit && hit.t === w.t) return hit;
   const s = side === 'us' ? 1 : -1;
@@ -7698,13 +7705,12 @@ export function cycleSystem(w: World) {
  * Zonal marking: the back line and the holding midfielder each pick up the man of yours who's in
  * their zone (in front of them, within 9 m of their spot), one each, nearest first (worked out once per step).
  */
-const zoneMarks = new WeakMap<World, { t: number; map: Map<Player, Player> }>();
 function zoneMarkFor(w: World, d: Player): Player | null {
   if (!w.match || w.oppCarrier) return null;
-  let z = zoneMarks.get(w);
+  let z = w.zoneMarks;
   if (!z || z.t !== w.t) {
     z = { t: w.t, map: new Map() };
-    zoneMarks.set(w, z);
+    w.zoneMarks = z;
     const c = ourCarrier(w);
     const pairs: { d: Player; t: Player; dd: number }[] = [];
     const inLine = new Set(backLineOf(w, 'them'));
@@ -8008,11 +8014,9 @@ export function requestSub(w: World, side: Side, off: Player | 'gk', on: PlayerP
 export function cancelSub(w: World, side: Side, i: number) { w.subs[side].pending.splice(i, 1); }
 
 /** a stoppage's identity: changes made in the same dead ball are one window */
-const stopIds = new WeakMap<World, { id: number; dead: boolean }>();
 function stoppageId(w: World) {
   const dead = canSubNow(w);
-  let r = stopIds.get(w);
-  if (!r) { r = { id: 0, dead: false }; stopIds.set(w, r); }
+  const r = (w.stopId ??= { id: 0, dead: false });
   if (dead && !r.dead) r.id++;
   r.dead = dead;
   return r.id;
@@ -8142,9 +8146,9 @@ function manager(w: World, side: Side) {
   // he looks at it once a minute or so (and at half time)
   // (at half time: once)
   const tick = w.phase === 'break' ? -w.half : Math.floor(min);
-  const seen = managerSeen.get(st) ?? -99;
+  const seen = st.seenTick ?? -99;
   if (tick === seen) return;
-  managerSeen.set(st, tick);
+  st.seenTick = tick;
   if (min < 55 && w.phase !== 'break') return;
   if (st.windows >= MAX_WINDOWS && w.phase !== 'break') return;
   const list = (side === 'us' ? w.team : w.opp).filter((p) => !st.pending.some((q) => q.off === p));
@@ -8186,7 +8190,6 @@ function manager(w: World, side: Side) {
   }
   for (const x of plan) requestSub(w, side, x.off, x.on);
 }
-const managerSeen = new WeakMap<SubState, number>();
 
 
 // ---------------------------------------------------------------------------------------------

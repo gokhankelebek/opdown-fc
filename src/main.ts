@@ -8,14 +8,13 @@ import { cpuInput, newAutopilot } from './sim/autopilot';
 import { Recorder, capture, apply, type Snap } from './replay';
 import { PlayMenu, type Mode } from './playMenu';
 import { CupView } from './cupView';
-import { Coast, Playout } from './net/playout';
 import { loadCup, ourOpponent, ourTie, recordOurs, ROUND_NAMES, saveCup, shootout, type MatchReport } from './cup';
 import { CLUBS, clubById, ROVERS } from './sim/clubs';
 import { MainMenu, loadSettings, recordResult, saveSettings, type MatchSettings } from './mainMenu';
 import { SYSTEM_ORDER } from './sim/world';
-import { OnlineGuest, OnlineHost, type HostMsg } from './net/online';
-import { SyncGuest, SyncHost } from './net/sync';
-import { physicsFor } from './sim/profile';
+import { OnlineGuest, OnlineHost } from './net/online';
+import { pack, Rollback, unpack, type RollbackHooks } from './net/rollback';
+import { decode, encode, load as loadState, save as saveState, type Encoded, type Saved } from './net/state';
 import type { InputState } from './sim/world';
 import { applyFitness, applyOpponent, unavailable, applyLineup, clockLabel, createWorld, cycleSystem, injuryNews, HALF_LENGTHS, resetPositions, restartMatch, setMatchLength, step } from './sim/world';
 
@@ -30,7 +29,7 @@ const scene = new GameScene(canvas);
 const audio = new GameAudio();
 const world = createWorld();
 // the stats screen's button: a new match at full time, otherwise back to the game
-hud.onStatsClose = () => { if (world.phase === 'full' && !cupView.open) afterFullTime(); hud.stats.manual = false; };
+hud.onStatsClose = () => { if (world.phase === 'full' && !cupView.open && mode !== 'guest') afterFullTime(); hud.stats.manual = false; };
 
 // ---- live tuning panel (G) ----
 const gui = new GUI({ title: 'Feel tuning (G)' });
@@ -86,7 +85,12 @@ const TIMES = ['day', 'sunset', 'night'] as const;
 const WEATHERS = ['clear', 'rain', 'snow'] as const;
 // the weather changes how the ball runs: it skids on and keeps going on a wet pitch, it dies in the snow
 const BASE_BALL = { groundFriction: tuning.groundFriction, bounce: tuning.bounce };
-function setLook(time: (typeof TIMES)[number], weather: (typeof WEATHERS)[number]) {
+/** online, which end of the line we are ('' when not online): set with the mode, readable from the start */
+let netRole: '' | 'host' | 'guest' = '';
+function setLook(time: (typeof TIMES)[number], weather: (typeof WEATHERS)[number], fromHost = false) {
+  // (online, the look changes how the ball runs too: the guest's follows the host's)
+  if (netRole === 'guest' && !fromHost) return;
+  hostEdited();
   scene.setLook(time, weather);
   hud.setLook(time, weather);
   audio.setWeather(weather);
@@ -116,14 +120,14 @@ addEventListener('keydown', (e) => {
   // Esc with nothing else up (no intro, replay, team sheet, stats or help): the title screen
   if (e.key === 'Escape' && intro < 0 && !replay && !hud.team.open && !hud.stats.manual && !document.querySelector('.help.open') && !menu.open && mode !== 'guest') { openMainMenu(); return; }
   // online, on the other player's computer: the host runs the match (restarts, line-ups, length...)
-  if (mode === 'guest' && /^[rRtTcCpPlLiI]$/.test(e.key)) return;
+  if (mode === 'guest' && /^[rRtTcCpPlLiInNfFgG]$/.test(e.key)) return;
   if (e.key === 'n' || e.key === 'N') nextTime();
   if (e.key === 'f' || e.key === 'F') nextWeather();
   if (e.key === 'g' || e.key === 'G') gui._hidden ? gui.show() : gui.hide();
-  if (e.key === 'r' || e.key === 'R') { if (world.match) newMatch(); else { resetPositions(world); world.resetT = 0; } }
+  if (e.key === 'r' || e.key === 'R') { hostEdited(); if (world.match) newMatch(); else { resetPositions(world); world.resetT = 0; } }
   if (e.key === 'o' || e.key === 'O') nextQuality();
   if (e.key === 'm' || e.key === 'M') hud.radarOn = !hud.radarOn;
-  if ((e.key === 't' || e.key === 'T') && world.match) cycleSystem(world);
+  if ((e.key === 't' || e.key === 'T') && world.match) { cycleSystem(world); hostEdited(); }
   if ((e.key === 'i' || e.key === 'I') && world.match && world.phase !== 'full') hud.stats.manual = !hud.stats.manual;
   if (hud.team.key(e)) return;
   if (e.key === 'u' || e.key === 'U') audio.toggle();
@@ -139,7 +143,7 @@ addEventListener('keydown', (e) => {
   // L: match length 5 / 8 / 12 minutes (remembered)
   if ((e.key === 'l' || e.key === 'L') && world.match) {
     const i = (HALF_LENGTHS.indexOf(world.halfLen) + 1) % HALF_LENGTHS.length;
-    setMatchLength(world, HALF_LENGTHS[i]);
+    setMatchLength(world, HALF_LENGTHS[i]); hostEdited();
     try { localStorage.setItem('tfc.halfLen', String(HALF_LENGTHS[i])); } catch { /* private mode */ }
   }
 });
@@ -249,7 +253,7 @@ const rec = new Recorder(8);
 let stepN = 0;
 /** a goal was scored at step goalN: its replay starts at step startN (after the live celebration) */
 let pendingReplay: { goalN: number; startN: number } | null = null;
-let replay: { frames: Snap[]; pos: number; goalIdx: number; saved: Snap } | null = null;
+let replay: { frames: Snap[]; pos: number; goalIdx: number; saved: Snap; exact?: Saved } | null = null;
 let intro = -1; // seconds into the intro, or -1
 let firstFrame = true;
 /** a new match (R, a rematch): 0–0 again, and the intro */
@@ -257,27 +261,159 @@ function newMatch() {
   restartMatch(world);
   world.pensIfLevel = cupMatch; // (a cup tie level at full time goes to a shootout you play)
   rec.clear(); pendingReplay = null; endReplay();
+  shownGoals = [0, 0];
   pickSide();
 }
 /** before kick-off: the matchday squad (the line-up you pick is remembered for next time) */
 function pickSide() {
   hud.team.openLineup(world, (lu) => { applyLineup(world, lu); if (cupMatch) applyFitness(world, cupView.state?.fit ?? {}); startIntro(); });
 }
-function startIntro() {
+function startIntro(text?: string) {
   intro = 0;
   const look = `${{ day: 'Afternoon', sunset: 'Sunset', night: 'Under the lights' }[scene.time]} · ${{ clear: 'Clear', rain: 'Rain', snow: 'Snow' }[scene.weather]} · ${world.halfLen * 2 / 60} minutes`;
-  hud.showIntro(true, cupMatch && cupView.state ? `${ROUND_NAMES[cupView.state.round]} · ${look}` : look, world.oppShort);
+  const line = text ?? (cupMatch && cupView.state ? `${ROUND_NAMES[cupView.state.round]} · ${look}` : look);
+  hud.showIntro(true, line, world.oppShort);
   scene.shot = 'intro';
+  // online: the other computer gets the new match now, and its intro with it
+  if (mode === 'host' && hostNet?.ready) sendState(true, line);
 }
-function endIntro() { intro = -1; hud.showIntro(false); scene.shot = 'live'; acc = 0; }
-function endReplay() {
+function endIntro(fromNet = false) { if (intro >= 0 && !fromNet) tellSkip(); intro = -1; hud.showIntro(false); scene.shot = 'live'; acc = 0; }
+function endReplay(fromNet = false) {
   if (!replay) return;
-  apply(replay.saved);
+  if (!fromNet) tellSkip();
+  // (online, the match carries on exactly where it was: both computers must agree to the last bit)
+  if (replay.exact) loadState(replay.exact); else apply(replay.saved);
   replay = null; scene.shot = 'live'; hud.setReplay(false); acc = 0;
 }
+/** online: the intro or replay is over here, so it's over on the other computer too (neither waits for the other's) */
+function tellSkip() {
+  if (netRole === 'host' && hostNet?.connected) hostNet.sendCtl({ t: 'skip' });
+  if (netRole === 'guest' && guestNet?.connected) guestNet.sendCtl({ t: 'skip' });
+}
+function skippedThere() { if (intro >= 0) endIntro(true); endReplay(true); }
 /** Space / Escape / a tap: skip the intro or the replay */
 function skipShow() { if (intro >= 0) endIntro(); if (replay) endReplay(); }
 let showBtn = true;
+
+
+/** the events of this frame's steps (for the pictures: smoke, flashes, the camera) */
+const frameEvents: string[] = [];
+/** goals already captioned this match */
+let shownGoals: [number, number] = [0, 0];
+/**
+ * One step of the match, f its number. Online, a step can be played again (again: true) when
+ * the other player's input turns out not to be what we guessed: the match is put right silently,
+ * so the sounds, captions and team-sheet prompts only go with a step's first playing.
+ */
+function oneStep(moved: InputState, p2: InputState | null, again: boolean, f: number) {
+  step(world, moved, p2);
+  stepN = f;
+  rec.dropFrom(f);
+  rec.record(world, f);
+  // a goal: the caption, and its replay once the celebration's been seen live
+  if (world.goals < shownGoals[0] || world.against < shownGoals[1]) shownGoals = [world.goals, world.against];
+  if (world.match && (world.goals > shownGoals[0] || world.against > shownGoals[1])) {
+    const us = world.goals > shownGoals[0];
+    shownGoals = [world.goals, world.against];
+    pendingReplay = { goalN: f, startN: f + 150 };
+    const sc = world.celebrate?.scorer;
+    hud.lowerThird(`TFC <b>${world.goals}–${world.against}</b> ${world.oppShort}`, `${sc ? `#${sc.num} ${sc.profile.name}` : 'Own goal'} · ${clockLabel(world).min}`, us ? 'us' : 'them');
+  }
+  if (again) return;
+  frameEvents.push(...world.events);
+  audio.step(world);
+  // your man's been helped off injured: the team sheet, to pick his replacement (unless the
+  // computer's running your side; online, the other player's side is run by his own picks)
+  if (world.match && world.events.includes('injuredOff') && !cpu && mode !== 'guest') {
+    const n = injuryNews.get(world);
+    if (n && n.side === 'us' && !hud.team.open) hud.team.toggle(world, true, undefined, `${n.p.profile.name} can't carry on: pick him, then his replacement from the bench`);
+  }
+  // a substitution: a caption along the bottom, like the TV
+  if (world.match && world.events.includes('sub')) {
+    for (const side of ['us', 'them'] as const) {
+      const r = world.subs[side].log[world.subs[side].log.length - 1];
+      if (r && !shownSubs.has(r)) {
+        shownSubs.add(r);
+        hud.lowerThird(`${side === 'us' ? 'TFC' : world.oppShort} · <b>CHANGE</b>`, `▲ ${r.keeper ? '' : `#${r.on.num} `}${r.on.name}   ▼ ${r.keeper ? 'keeper ' : `#${r.off.num} `}${r.off.name} · ${r.minute}`, side);
+      }
+    }
+  }
+}
+/** the goal's replay, when it's due: true if it starts now */
+function maybeReplay(): boolean {
+  if (!pendingReplay || stepN < pendingReplay.startN) return false;
+  const frames = rec.range(pendingReplay.goalN - 220, pendingReplay.goalN + 40);
+  const goalIdx = frames.findIndex((fr) => fr.n === pendingReplay!.goalN);
+  pendingReplay = null;
+  if (frames.length <= 60 || goalIdx <= 0) return false;
+  replay = { frames, pos: 0, goalIdx, saved: capture(world), exact: rb ? saveState(world) : undefined };
+  scene.shot = 'replay'; hud.setReplay(true);
+  return true;
+}
+
+// ---- online: both computers run the match (rollback) ----
+/** the match as both computers play it; null when not online (or the other player's not in) */
+let rb: Rollback | null = null;
+let epoch = 0;
+/** the host changed the match outside play (a menu, the team sheet, a key): send it over again */
+let needSync = false;
+function hostEdited() { if (netRole === 'host') needSync = true; }
+/** when we started waiting for the other computer (0: we're not) */
+let stalledSince = 0;
+let driftN = 0;
+/** what the host's game is waiting for (the guest sees it) */
+let hostWait = '';
+let sentWait = '\u0000';
+let askedResync = false;
+const rbHooks: RollbackHooks = {
+  save: () => saveState(world),
+  load: (s, f) => { loadState(s); rec.dropFrom(f); },
+  step: (us, them, again, f) => oneStep(unpack(us), unpack(them), again, f),
+};
+function startRollback(ep: number) {
+  epoch = ep;
+  rb = new Rollback(mode === 'host' ? 'us' : 'them', rbHooks, ep);
+  rec.clear(); pendingReplay = null; stepN = 0;
+  shownGoals = [world.goals, world.against];
+  stalledSince = 0; askedResync = false; acc = 0;
+}
+/** the host: the match as it stands goes to the other computer, and both start from it together */
+function sendState(withIntro: boolean, text?: string) {
+  if (!hostNet?.ready) return;
+  needSync = false;
+  endReplay(true);
+  hostNet.sendCtl({ t: 'state', ep: epoch + 1, enc: encode(world), look: [scene.time, scene.weather], intro: withIntro, introText: text });
+  startRollback(epoch + 1);
+}
+const netRtt = () => (mode === 'host' ? hostNet?.rtt : guestNet?.rtt) ?? 0;
+/** once a frame, online: our inputs across, what we're waiting for, the copies still agreeing */
+function netFrame() {
+  if (mode === 'host' && hostNet) {
+    // he's gone: the computer plays Rovers until he's back
+    if (rb && !hostNet.ready) { rb = null; acc = 0; }
+    if (!hostNet.connected) return;
+    const wait = mainMenu.open ? 'Waiting for the host to start the match' : hud.team.open ? 'The host is picking his team' : cupView.open ? 'The host is looking at the cup' : hud.stats.manual && world.phase !== 'full' ? 'The host is looking at the stats' : world.match && world.phase === 'full' && !replay ? 'Full time: either of you presses the button for a rematch' : '';
+    if (wait !== sentWait) { sentWait = wait; hostNet.sendCtl({ t: 'wait', text: wait }); }
+    // (the two copies have drifted apart: start him again from ours)
+    if (rb?.desync != null) needSync = true;
+    if (rb) hostNet.sendInput(rb.outgoing());
+  }
+  if (mode === 'guest' && guestNet) {
+    if (rb && !guestNet.connected) rb = null;
+    if (rb) {
+      guestNet.sendInput(rb.outgoing());
+      if (rb.desync != null && !askedResync) { askedResync = true; guestNet.sendCtl({ t: 'resync' }); }
+    }
+  }
+  // what we're waiting for: his menus, or a line that's gone quiet
+  if (mode === 'host' || mode === 'guest') {
+    const net = mode === 'host' ? hostNet : guestNet;
+    const quiet = stalledSince && performance.now() - stalledSince > 600 ? (mode === 'host' ? "Waiting for player 2's game…" : "Waiting for the host's game…") : '';
+    const text = net?.connected ? (mode === 'guest' ? hostWait : '') || quiet : '';
+    if (net?.connected && text !== shownWait) { shownWait = text; showNet(text, '', 0); }
+  }
+}
+let shownWait = '';
 
 // ---- fixed-step loop ----
 let last = performance.now();
@@ -286,7 +422,9 @@ let acc = 0;
 let cpu = false;
 const pilot = newAutopilot();
 function toggleCpu() {
+  if (mode === 'guest') return;
   cpu = !cpu;
+  hostEdited();
   world.autoSubsUs = cpu; // (the computer manages your team too)
   hud.setCpu(cpu);
   Object.assign(pilot, newAutopilot());
@@ -295,19 +433,9 @@ hud.onCpuToggle = toggleCpu;
 const shownSubs = new WeakSet<object>();
 /** when the final whistle went (so a held button doesn't skip straight past the stats) */
 let fullAt = -1;
-/** when the host last sent (ms): about 30 pictures a second is plenty, the guest smooths between them */
-let sentAt = 0;
 function frame(now: number) {
   frameInner(now);
-  // online, hosting: what changed since the last send goes to the other computer (the sounds of
-  // every step in between with it); not while the line is still busy with earlier ones
-  if (mode === 'host' && hostNet?.canSend() && now - sentAt >= 30) {
-    sentAt = now;
-    // (what player 2 is waiting for, if anything: he sees it on his screen)
-    const wait = mainMenu.open ? 'Waiting for the host to start the match' : hud.team.open ? 'The host is picking his team' : world.match && world.phase === 'full' ? 'Full time: either of you presses the button for a rematch' : '';
-    hostNet.send({ p: hostSync.diff(), ev: lastEvents, h: now, m: { shot: scene.shot, introT: intro, replay: !!replay, look: [scene.time, scene.weather], wait, rtt: 0 } });
-    lastEvents = [];
-  } else if (mode !== 'host' || !hostNet?.connected || lastEvents.length > 400) lastEvents = [];
+  netFrame();
 }
 let awayShown = -1;
 function frameInner(now: number) {
@@ -317,11 +445,11 @@ function frameInner(now: number) {
   last = now;
   countFrame(dt);
   input.poll();
-  // (a fault drawing one frame must never stop his game: it would stop sending his stick too)
-  if (mode === 'guest') { try { guestFrame(dt); } catch (e) { console.error(e); } requestAnimationFrame(frame); return; }
+  // online, on the other computer, before the host has sent the match: just the picture
+  if (mode === 'guest' && !rb) { scene.update(world, dt, []); hud.update(world); requestAnimationFrame(frame); return; }
   audio.frame(world, dt, intro >= 0 || !!replay || hud.team.open || mainMenu.open || (hud.stats.manual && world.phase !== 'full'));
   // the first match: the intro
-  if (firstFrame) { firstFrame = false; if (world.match) mainMenu.show(false); }
+  if (firstFrame) { firstFrame = false; if (world.match && mode !== 'guest') mainMenu.show(false); }
   // the button skips the intro or a replay (once it's been let go of since)
   const btn = intro >= 0 || replay ? input.peekAny() : true;
   if ((intro >= 0 || replay) && btn && !showBtn) { skipShow(); input.read(); }
@@ -355,65 +483,38 @@ function frameInner(now: number) {
   }
 
   acc += dt;
-  const events: string[] = [];
+  frameEvents.length = 0;
   while (acc >= DT) {
     const human = input.read();
     const inp = cpu ? cpuInput(world, pilot) : human;
-    // the second player: on this computer, or online
-    const p2raw = mode === 'local' ? input.readP2() : mode === 'host' ? hostNet?.input() ?? null : null;
-    // full time: the kick button starts a rematch (works on touch too)
-    if (world.phase === 'full') { if (fullAt < 0) { fullAt = world.t; if (world.match) { recordResult(world.goals, world.against); if (cupMatch) cupResult(); } } } else fullAt = -1;
-    if (world.match && world.phase === 'full' && !cupView.open && !mainMenu.open && world.t - fullAt > 1.2 && ((human.button && !world.prevButton) || ((mode === 'local' || mode === 'host') && p2raw?.button && !world.p2Prev))) { afterFullTime(); hud.stats.manual = false; }
+    // the second player: on this computer, or online (his latest input, as far as we know)
+    const p2raw = mode === 'local' ? input.readP2() : mode === 'host' && rb ? unpack(rb.theirsNow) : null;
+    // full time: the kick button starts a rematch (works on touch too; online, the host's game decides)
+    if (world.phase === 'full') { if (fullAt < 0) { fullAt = world.t; if (world.match && mode !== 'guest') { recordResult(world.goals, world.against); if (cupMatch) cupResult(); } } } else fullAt = -1;
+    if (mode !== 'guest' && world.match && world.phase === 'full' && !cupView.open && !mainMenu.open && world.t - fullAt > 1.2 && ((human.button && !world.prevButton) || ((mode === 'local' || mode === 'host') && p2raw?.button && !world.p2Prev))) { afterFullTime(); hud.stats.manual = false; }
     // the game waits while you look at the stats mid-match
-    if ((hud.stats.manual && world.phase !== 'full') || hud.team.open || mainMenu.open || cupView.open) { world.prevButton = inp.button; acc -= DT; continue; }
+    // (online, the other player's game never waits for his menus: only the host's does)
+    if (mode !== 'guest' && ((hud.stats.manual && world.phase !== 'full') || hud.team.open || mainMenu.open || cupView.open)) { hostEdited(); world.prevButton = inp.button; acc -= DT; continue; }
     // the TV camera looks at the pitch side-on: your stick turns with it
     const yaw = scene.photoMode === 0 && !cpu ? scene.stickYaw : 0;
     const moved = turnStick(inp, yaw);
-    const p2 = p2raw && mode === 'local' ? turnStick(p2raw, scene.photoMode === 0 ? scene.stickYaw : 0) : p2raw;
-    const goalsBefore = world.goals, againstBefore = world.against;
-    step(world, moved, p2);
-    acc -= DT;
-    stepN++;
-    events.push(...world.events);
-    lastEvents.push(...world.events);
-    audio.step(world);
-    rec.record(world, stepN);
-    // your man's been helped off injured: the team sheet, to pick his replacement (unless the
-    // computer's running your side)
-    if (world.match && world.events.includes('injuredOff') && !cpu) {
-      const n = injuryNews.get(world);
-      if (n && n.side === 'us' && !hud.team.open) hud.team.toggle(world, true, undefined, `${n.p.profile.name} can't carry on: pick him, then his replacement from the bench`);
+    if (rb) {
+      // online: the match after anything the host changed outside play goes over first
+      if (mode === 'host' && needSync) sendState(false);
+      // (a step ahead of the other computer: let him catch up a little)
+      if (rb.ahead(netRtt()) > 3 && ++driftN % 6 === 0) { acc -= DT; continue; }
+      const ok = rb!.advance(pack(moved));
+      if (!ok) { acc = Math.min(acc, DT); if (!stalledSince) stalledSince = performance.now(); break; }
+      stalledSince = 0;
+      acc -= DT;
+    } else {
+      const p2 = p2raw && mode === 'local' ? turnStick(p2raw, scene.photoMode === 0 ? scene.stickYaw : 0) : null;
+      oneStep(moved, p2, false, stepN + 1);
+      acc -= DT;
     }
-    // a substitution: a caption along the bottom, like the TV
-    if (world.match && world.events.includes('sub')) {
-      for (const side of ['us', 'them'] as const) {
-        const r = world.subs[side].log[world.subs[side].log.length - 1];
-        if (r && !shownSubs.has(r)) {
-          shownSubs.add(r);
-          hud.lowerThird(`${side === 'us' ? 'TFC' : world.oppShort} · <b>CHANGE</b>`, `▲ ${r.keeper ? '' : `#${r.on.num} `}${r.on.name}   ▼ ${r.keeper ? 'keeper ' : `#${r.off.num} `}${r.off.name} · ${r.minute}`, side);
-        }
-      }
-    }
-    if (world.match && (world.goals > goalsBefore || world.against > againstBefore)) {
-      const us = world.goals > goalsBefore;
-      pendingReplay = { goalN: stepN, startN: stepN + 150 };
-      const sc = world.celebrate?.scorer;
-      hud.lowerThird(`TFC <b>${world.goals}–${world.against}</b> ${world.oppShort}`, `${sc ? `#${sc.num} ${sc.profile.name}` : 'Own goal'} · ${clockLabel(world).min}`, us ? 'us' : 'them');
-    }
-    // the replay, once the celebration has been seen live
-    if (pendingReplay && stepN >= pendingReplay.startN) {
-      const frames = rec.range(pendingReplay.goalN - 220, pendingReplay.goalN + 40);
-      const goalIdx = frames.findIndex((f) => f.n === pendingReplay!.goalN);
-      pendingReplay = null;
-      if (frames.length > 60 && goalIdx > 0) {
-        replay = { frames, pos: 0, goalIdx, saved: capture(world) };
-        scene.shot = 'replay'; hud.setReplay(true);
-        acc = 0;
-        break;
-      }
-    }
+    if (maybeReplay()) { acc = 0; break; }
   }
-  scene.update(world, dt, events);
+  scene.update(world, dt, frameEvents);
   hud.update(world);
   requestAnimationFrame(frame);
 }
@@ -426,11 +527,8 @@ function turnStick(i: InputState, yaw: number): InputState {
 
 // ---- who's playing: 1 player, 2 on this computer, or online (host / join with a code) ----
 let mode: Mode = 'solo';
-let lastEvents: string[] = [];
 let hostNet: OnlineHost | null = null;
 let guestNet: OnlineGuest | null = null;
-const hostSync = new SyncHost(world);
-let guestSync: SyncGuest | null = null;
 const menu = new PlayMenu(hudRoot);
 hud.onPlayTap = () => menu.toggle();
 hud.onMenuTap = () => { if (mode !== 'guest') openMainMenu(); };
@@ -543,7 +641,7 @@ async function setMode(m: Mode, code?: string) {
   if (mode === 'guest') { guestNet?.stop(); location.reload(); return; }
   if (mode === 'host' && m !== 'host') { hostNet?.stop(); hostNet = null; }
   if (m === 'solo' || m === 'local') {
-    mode = m;
+    mode = m; netRole = '';
     input.versus = m === 'local';
     hud.setPlayers(m === 'local' ? '👥 2P' : '👥 1P');
     menu.setStatus(m === 'local' ? 'Two players: player 2 (light blue ring) is Rovers' : '');
@@ -556,8 +654,12 @@ async function setMode(m: Mode, code?: string) {
     if (hostNet) { menu.showHost(hostNet.code, hostNet.link); menu.setStatus(hostNet.connected ? 'Player 2 is in: he plays Rovers' : 'Waiting for player 2…'); return; }
     menu.setStatus('Setting up…');
     const h = new OnlineHost();
+    h.onInput = (m) => rb?.receive(m);
+    h.onCtl = (m) => { if (m.t === 'resync') needSync = true; if (m.t === 'skip') skippedThere(); };
     h.onJoin = () => {
-      hostSync.reset();
+      // he gets the match as it stands, and both computers play it from there
+      sentWait = '\u0000';
+      sendState(false);
       // he's in: if you're on the title screen, it says so; mid-match, it carries on and he joins it
       mainMenu.refresh();
       showNet(mainMenu.open ? '' : 'Player 2 is in', 'he plays Rovers (light blue ring)', 3);
@@ -565,7 +667,7 @@ async function setMode(m: Mode, code?: string) {
     h.onStatus = (t, on) => { menu.setStatus(t); mainMenu.refresh(); if (!on) showNet('Player 2 dropped out', 'the computer plays Rovers until he is back', 4); };
     try {
       await h.start();
-      hostNet = h; mode = 'host';
+      hostNet = h; mode = 'host'; netRole = 'host';
       menu.showHost(h.code, h.link);
       menu.setStatus('Waiting for player 2…');
       mainMenu.refresh();
@@ -582,12 +684,24 @@ async function setMode(m: Mode, code?: string) {
   };
   try {
     await g.join(code ?? '');
-    guestNet = g; mode = 'guest';
+    guestNet = g; mode = 'guest'; netRole = 'guest';
     if (hud.team.open) hud.team.toggle(world, false);
     endReplay(); if (intro >= 0) endIntro();
     if (cpu) toggleCpu();
     hud.stats.manual = false;
-    guestSync = new SyncGuest(world);
+    g.onInput = (m) => rb?.receive(m);
+    g.onCtl = (m) => {
+      if (m.t === 'wait') { hostWait = m.text; return; }
+      if (m.t === 'skip') { skippedThere(); return; }
+      if (m.t !== 'state') return;
+      // the host's match: both computers play it from here
+      endReplay(true);
+      if (intro >= 0) endIntro(true);
+      setLook(m.look[0] as (typeof TIMES)[number], m.look[1] as (typeof WEATHERS)[number], true);
+      decode(world, m.enc as Encoded);
+      startRollback(m.ep);
+      if (m.intro) startIntro(m.introText);
+    };
     // he plays Rovers: his cameras from Rovers' end, so he attacks up his screen too (B turns it back)
     flipCam(true);
     menu.toggle(false);
@@ -607,13 +721,17 @@ function showNet(text: string, sub = '', secs = 0) {
   netNoteT = secs > 0 ? performance.now() + secs * 1000 : 0;
 }
 // the 👥 chip: who's playing, and online how quick the line is
+let lastStall = 0;
 setInterval(() => {
   if (netNoteT && performance.now() > netNoteT) showNet('');
   const ms = (r: number) => (r ? ` · ${r} ms` : '');
   // (the line: round trip, direct or through a relay, and on the guest's side how much smoothing it needs)
   const via = (r: string) => (r ? ` · ${r}` : '');
-  if (mode === 'host' && hostNet) hud.setPlayers(hostNet.connected ? `👥 Online${ms(Math.round(hostNet.rtt))}${via(hostNet.route)}${hostNet.shaky ? ' ⚠' : ''}` : `👥 ${hostNet.code}`);
-  if (mode === 'guest' && guestNet) hud.setPlayers(guestNet.connected ? `👥 Rovers${ms(guestNet.rtt)}${via(guestNet.route)} · +${Math.round(playout.delay)} ms${playout.late > 0.3 ? ' ⚠' : ''}` : '👥 Reconnecting');
+  // (⚠: we've had to wait for his game in the last few seconds)
+  const warn = stalledSince || performance.now() - lastStall < 3000 ? ' ⚠' : '';
+  if (stalledSince) lastStall = performance.now();
+  if (mode === 'host' && hostNet) hud.setPlayers(hostNet.connected ? `👥 Online${ms(Math.round(hostNet.rtt))}${via(hostNet.route)}${hostNet.shaky ? ' ⚠' : warn}` : `👥 ${hostNet.code}`);
+  if (mode === 'guest' && guestNet) hud.setPlayers(guestNet.connected ? `👥 Rovers${ms(Math.round(guestNet.rtt))}${via(guestNet.route)}${warn}` : '👥 Reconnecting');
 }, 500);
 
 // a join link (…?join=CODE): straight into that match
@@ -629,55 +747,8 @@ setInterval(() => {
   }
 }
 
-/** online, on the other player's computer: send the stick, draw the host's match */
-let guestLook = '';
-const playout = new Playout(), coast = new Coast();
-function guestFrame(dt: number) {
-  const i = turnStick(input.read(), scene.photoMode === 0 ? scene.stickYaw : 0);
-  guestNet!.send({ x: i.x, y: i.y, b: i.button });
-  const events: string[] = [];
-  const goalsBefore = world.goals, againstBefore = world.against;
-  let meta: HostMsg['m'] | null = null;
-  // (an unsteady line: the pictures are played out evenly, a moment late, and everyone keeps
-  //  moving between them)
-  const due = playout.take(guestNet!.inbox);
-  if (due.length) coast.restore();
-  for (const msg of due) {
-    guestSync!.apply(msg.p);
-    guestSync!.each((o) => { const p = o as { profile?: Parameters<typeof physicsFor>[0]; ph?: unknown }; if (p.profile && (p.profile as { attrs?: unknown }).attrs && !p.ph) p.ph = physicsFor(p.profile); });
-    // the sounds: each step's events as they happened
-    const saved = world.events;
-    world.events = msg.ev as typeof world.events;
-    audio.step(world);
-    world.events = saved;
-    events.push(...msg.ev);
-    meta = msg.m;
-  }
-  const movers = () => [world.ball, world.keeper, world.homeKeeper, ...world.team, ...world.opp] as unknown as Parameters<Coast['mark']>[0];
-  if (due.length) coast.mark(movers()); else coast.coast();
-  if (meta) {
-    // what we're waiting for (the host's menu, his team sheet, the rematch)
-    if (guestNet?.connected) {
-      if (meta.wait) showNet(meta.wait, '', 0);
-      else if (netNote.classList.contains('on') && !netNoteT) showNet('');
-    }
-    scene.shot = meta.shot as typeof scene.shot;
-    scene.introT = Math.max(0, meta.introT);
-    hud.setReplay(meta.replay);
-    const look = meta.look.join();
-    if (look !== guestLook) { guestLook = look; setLook(meta.look[0] as (typeof TIMES)[number], meta.look[1] as (typeof WEATHERS)[number]); }
-  }
-  if (world.match && (world.goals > goalsBefore || world.against > againstBefore)) {
-    const sc = world.celebrate?.scorer;
-    hud.lowerThird(`TFC <b>${world.goals}–${world.against}</b> ${world.oppShort}`, `${sc ? `#${sc.num} ${sc.profile.name}` : 'Own goal'} · ${clockLabel(world).min}`, world.goals > goalsBefore ? 'us' : 'them');
-  }
-  audio.frame(world, dt, meta?.replay ?? false);
-  scene.update(world, dt, events);
-  hud.update(world);
-}
-
 // handy for debugging in the browser console
-Object.assign(window as unknown as Record<string, unknown>, { world, tuning, scene, step, audio, net: { get host() { return hostNet; }, get guest() { return guestNet; }, get mode() { return mode; }, playout }  });
+Object.assign(window as unknown as Record<string, unknown>, { world, tuning, scene, step, audio, net: { get host() { return hostNet; }, get guest() { return guestNet; }, get mode() { return mode; }, get rb() { return rb; } }  });
 
 // ---- sound chip ----
 hud.onSoundTap = () => audio.toggle();

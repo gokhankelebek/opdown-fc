@@ -1,12 +1,12 @@
 // Online play between two computers: a direct browser-to-browser link (WebRTC, through PeerJS's free
 // matchmaking server), so nothing of ours has to run anywhere. The host makes a 4-letter code; the
-// other player types it in. The host's computer plays the match (it's player 1, TFC); the other
-// computer sends its stick and button 60 times a second (player 2, Rovers) and gets the match back
-// as changes to the world (see sync.ts).
+// other player types it in. Both computers then run the match themselves, by rollback (see
+// rollback.ts): what crosses the line each step is just the two players' sticks and buttons, on a
+// channel of its own where a lost or late packet never holds up the next one. A second, orderly
+// channel carries the rest: the whole match state when a match starts (and after the host has been
+// in his menus or team sheet), and what the guest is waiting for.
 import type { DataConnection, Peer as PeerT } from 'peerjs';
-import type { InputState } from '../sim/world';
-import type { Patch } from './sync';
-
+import type { InputMsg } from './rollback';
 const PREFIX = 'topdownfc-v1-';
 // (PeerJS won't send a message over 16 KB as JSON, and the first picture of a match is about 40 KB:
 //  we send plain text instead, in pieces: 'P' a piece with more to come, 'E' the last one)
@@ -45,27 +45,16 @@ async function routeOf(c: DataConnection | null): Promise<string> {
 // (no 0/O, 1/I/L: read out over the phone)
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
-/** what the host sends each frame: the changes, the sounds' events, and what the screen is showing */
-export interface HostMsg {
-  p: Patch; ev: string[];
-  /** the host's clock when it was sent (ms): the guest plays them out evenly by it */
-  h?: number;
-  /** (guest side) when it arrived */
-  at?: number;
-  /** its number: the guest says which he's had, so the host never gets far ahead of him */
-  s?: number;
-  m: {
-    shot: string; introT: number; replay: boolean; look: [string, string];
-    /** what the guest is waiting for, if anything ('' = playing) */
-    wait: string;
-    /** the host's clock, now and then: the guest sends it back so the host can time the round trip */
-    ping?: number;
-    /** the round trip as the host last measured it (ms) */
-    rtt: number;
-  };
-}
-/** what the guest sends: his stick and button (and the host's clock sent back) */
-export interface GuestMsg { x: number; y: number; b: boolean; e?: number; /** the last picture he's had */ a?: number }
+/** the orderly channel: the match state (to start from), what the guest is waiting for, a request to start again from the host's state */
+export type CtlMsg =
+  | { t: 'state'; ep: number; enc: unknown; look: [string, string]; intro: boolean; introText?: string }
+  | { t: 'wait'; text: string }
+  | { t: 'resync' }
+  /** the intro or a goal's replay was skipped (or ran out) on one computer: the other skips it too, so neither waits */
+  | { t: 'skip' };
+
+/** the round trip: each input message carries our clock and echoes theirs */
+export interface Timed { pg?: number; pe?: number }
 
 async function makePeer(id?: string): Promise<PeerT> {
   const { Peer } = await import('peerjs');
@@ -94,34 +83,38 @@ export class OnlineHost {
   rtt = 0;
   private peer: PeerT | null = null;
   private conn: DataConnection | null = null;
-  private latest: GuestMsg = { x: 0, y: 0, b: false };
-  private pressed = false;
+  /** the inputs channel (unordered: a late packet never holds up the next) */
+  private inConn: DataConnection | null = null;
   /** when we last heard from the guest (he sends 60 times a second) */
   private heard = 0;
-  private pingAt = 0;
+  private echo = 0;
+  /** (when it came: the time we hold it before sending it back isn't the line's) */
+  private echoAt = 0;
   /** 'direct' or 'relay' (see routeOf) */
   route = '';
-  /** pictures sent, and the last one the guest says he's had */
-  private sent = 0;
-  private acked = 0;
   private routeAt = 0;
-  /** a guest has just arrived (or come back): send him everything */
+  /** a guest has just arrived (or come back): send him the match */
   onJoin: () => void = () => {};
   onStatus: (text: string, connected: boolean) => void = () => {};
+  onInput: (m: InputMsg) => void = () => {};
+  onCtl: (m: CtlMsg) => void = () => {};
   get link() { return joinLink(this.code); }
   get connected() {
     // (quiet for 6 s: he's gone. A short blip on his Wi-Fi is ridden out)
     if (this.conn?.open && this.heard && performance.now() - this.heard > 6000) this.drop(this.conn);
     return !!this.conn?.open;
   }
+  /** both channels are up: we can play */
+  get ready() { return this.connected && !!this.inConn?.open; }
   /** connected, but nothing from him for a second or more: his line is struggling */
   get shaky() { return this.connected && performance.now() - this.heard > 1000; }
 
   private drop(c: DataConnection) {
     if (this.conn !== c) return;
     this.conn = null; this.heard = 0; this.rtt = 0;
-    this.latest = { x: 0, y: 0, b: false };
     try { c.close(); } catch { /* already gone */ }
+    try { this.inConn?.close(); } catch { /* gone */ }
+    this.inConn = null;
     this.onStatus(`Player 2 dropped out. He can rejoin with code ${this.code} (his game tries again by itself)`, false);
   }
 
@@ -133,20 +126,27 @@ export class OnlineHost {
       }
     }
     this.peer!.on('connection', (c) => {
+      // the inputs channel: his second connection
+      if (c.label === 'in') {
+        c.on('open', () => { if (this.conn && c.peer === this.conn.peer) { try { this.inConn?.close(); } catch { /* gone */ } this.inConn = c; this.onJoin(); } else c.close(); });
+        c.on('data', (d) => {
+          if (c !== this.inConn || typeof d !== 'string') return;
+          let m: InputMsg & Timed;
+          try { m = JSON.parse(d); } catch { return; }
+          const now = performance.now();
+          this.heard = now;
+          if (m.pe) { const r = now - m.pe; if (r >= 0 && r < 5000) this.rtt = this.rtt ? this.rtt * 0.85 + r * 0.15 : r; }
+          if (m.pg) { this.echo = m.pg; this.echoAt = now; }
+          this.onInput(m);
+        });
+        return;
+      }
       // one guest at a time; but one that's gone quiet (he's reconnecting) gives up his place
       if (this.conn?.open && performance.now() - this.heard < 1500) { c.on('open', () => { sendText(c, { full: true }); setTimeout(() => c.close(), 500); }); return; }
       if (this.conn) { const old = this.conn; this.conn = null; try { old.close(); } catch { /* gone */ } }
       this.conn = c;
-      c.on('open', () => { this.heard = performance.now(); this.sent = 0; this.acked = 0; this.onStatus('Player 2 is in: he plays Rovers', true); this.onJoin(); });
-      c.on('data', receiver((d) => {
-        const m = d as GuestMsg;
-        const now = performance.now();
-        this.heard = now;
-        if (m.e) { const r = now - m.e; this.rtt = this.rtt ? this.rtt * 0.7 + r * 0.3 : r; }
-        if (m.a !== undefined && m.a <= this.sent) this.acked = Math.max(this.acked, m.a);
-        this.latest = m;
-        if (m.b) this.pressed = true;
-      }));
+      c.on('open', () => { this.heard = performance.now(); this.onStatus('Player 2 is in: he plays Rovers', true); });
+      c.on('data', receiver((d) => { this.heard = performance.now(); this.onCtl(d as CtlMsg); }));
       c.on('close', () => this.drop(c));
       c.on('error', () => {});
     });
@@ -154,54 +154,44 @@ export class OnlineHost {
     this.onStatus(`Waiting for player 2 · code ${this.code}`, false);
   }
 
-  /** player 2's stick and button for this step (a quick tap is never lost between messages) */
-  input(): InputState | null {
-    if (!this.connected) return null;
-    const b = this.latest.b || this.pressed;
-    this.pressed = false;
-    return { x: this.latest.x, y: this.latest.y, button: b };
-  }
-
-  /** not too much queued up on a slow line: otherwise wait (the next send carries every change) */
-  canSend() {
-    const dc = (this.conn as unknown as { dataChannel?: RTCDataChannel })?.dataChannel;
-    // never more than a few pictures ahead of what he's had (about a quarter of a second): queuing
-    // more on a slow line only adds delay, and the next one carries every change anyway
-    return this.connected && this.sent - this.acked <= 8 && (!dc || dc.bufferedAmount < 512 * 1024);
-  }
-  send(m: HostMsg) {
-    if (!this.connected) return;
+  /** this step's inputs (and the clock, for the round trip) */
+  sendInput(m: InputMsg) {
+    if (!this.inConn?.open) return;
     const now = performance.now();
-    if (now - this.pingAt > 500) { this.pingAt = now; m.m.ping = now; }
-    if (now - this.routeAt > 3000) { this.routeAt = now; void routeOf(this.conn).then((r) => { this.route = r; }); }
-    m.m.rtt = Math.round(this.rtt);
-    m.s = ++this.sent;
-    sendText(this.conn!, m);
+    if (now - this.routeAt > 3000) { this.routeAt = now; void routeOf(this.inConn).then((r) => { this.route = r; }); }
+    const t: InputMsg & Timed = m;
+    t.pg = now; if (this.echo) { t.pe = this.echo + (now - this.echoAt); this.echo = 0; }
+    try { this.inConn.send(JSON.stringify(t)); } catch { /* the line's gone: the connection drop will tell us */ }
   }
-  stop() { this.conn?.close(); this.peer?.destroy(); this.conn = null; this.peer = null; }
+  sendCtl(m: CtlMsg) { if (this.conn?.open) sendText(this.conn, m); }
+  stop() { this.conn?.close(); this.inConn?.close(); this.peer?.destroy(); this.conn = null; this.inConn = null; this.peer = null; }
 }
 
 export class OnlineGuest {
   code = '';
-  /** the round trip (ms), as the host measured it */
+  /** the round trip (ms, smoothed) */
   rtt = 0;
   private peer: PeerT | null = null;
   private conn: DataConnection | null = null;
+  private inConn: DataConnection | null = null;
   private stopped = false;
   private echo = 0;
+  /** (when it came: the time we hold it before sending it back isn't the line's) */
+  private echoAt = 0;
   /** we lost the host and are trying again */
   reconnecting = false;
-  readonly inbox: HostMsg[] = [];
-  /** came back after a drop: the next picture from the host is everything again */
+  /** came back after a drop (the host sends the match again) */
   onBack: () => void = () => {};
   onStatus: (text: string, connected: boolean) => void = () => {};
+  onInput: (m: InputMsg) => void = () => {};
+  onCtl: (m: CtlMsg) => void = () => {};
   get connected() { return !!this.conn?.open; }
 
   private connect(): Promise<void> {
     const code = this.code;
     return new Promise<void>((resolve, reject) => {
       const peer = this.peer!;
-      const c = peer.connect(PREFIX + code, { reliable: true, serialization: 'raw' });
+      const c = peer.connect(PREFIX + code, { reliable: true, serialization: 'raw', label: 'ctl' });
       const t = setTimeout(() => { off(); reject(new Error(`No match found with code ${code}. Check the code, and that the host's game is still open`)); }, 12000);
       const onErr = (e: unknown) => {
         clearTimeout(t); off();
@@ -209,17 +199,28 @@ export class OnlineGuest {
       };
       const off = () => peer.off('error', onErr);
       peer.on('error', onErr);
-      c.on('open', () => { clearTimeout(t); off(); this.conn = c; resolve(); });
+      c.on('open', () => {
+        clearTimeout(t); off(); this.conn = c;
+        // the inputs channel: unordered, so a late packet never holds up the next
+        const ic = peer.connect(PREFIX + code, { reliable: false, serialization: 'raw', label: 'in' });
+        ic.on('open', () => { this.inConn = ic; });
+        ic.on('data', (d) => {
+          if (typeof d !== 'string') return;
+          let m: InputMsg & Timed;
+          try { m = JSON.parse(d); } catch { return; }
+          const now = performance.now();
+          if (m.pe) { const r = now - m.pe; if (r >= 0 && r < 5000) this.rtt = this.rtt ? this.rtt * 0.85 + r * 0.15 : r; }
+          if (m.pg) { this.echo = m.pg; this.echoAt = now; }
+          this.onInput(m);
+        });
+        ic.on('error', () => {});
+        resolve();
+      });
       c.on('data', receiver((d) => {
         if ((d as { full?: boolean }).full) { this.stopped = true; this.onStatus('That match already has two players', false); return; }
-        const m = d as HostMsg;
-        if (m.m?.ping) this.echo = m.m.ping;
-        if (m.m) this.rtt = m.m.rtt;
-        if (m.s) this.got = m.s;
-        m.at = performance.now();
-        this.inbox.push(m);
+        this.onCtl(d as CtlMsg);
       }));
-      c.on('close', () => { if (this.conn === c) { this.conn = null; void this.retry(); } });
+      c.on('close', () => { if (this.conn === c) { this.conn = null; try { this.inConn?.close(); } catch { /* gone */ } this.inConn = null; void this.retry(); } });
       c.on('error', () => {});
     });
   }
@@ -246,7 +247,6 @@ export class OnlineGuest {
         if (this.peer?.disconnected) this.peer.reconnect();
         await this.connect();
         this.reconnecting = false;
-        this.inbox.length = 0;
         this.onBack();
         this.onStatus(`Back in · you are Rovers (code ${this.code})`, true);
         return;
@@ -258,15 +258,14 @@ export class OnlineGuest {
 
   route = '';
   private routeAt = 0;
-  /** the last picture's number */
-  private got = 0;
-  send(m: GuestMsg) {
-    if (!this.connected) return;
+  sendInput(m: InputMsg) {
+    if (!this.inConn?.open) return;
     const now = performance.now();
-    if (now - this.routeAt > 3000) { this.routeAt = now; void routeOf(this.conn).then((r) => { this.route = r; }); }
-    if (this.echo) { m.e = this.echo; this.echo = 0; }
-    m.a = this.got;
-    sendText(this.conn!, m);
+    if (now - this.routeAt > 3000) { this.routeAt = now; void routeOf(this.inConn).then((r) => { this.route = r; }); }
+    const t: InputMsg & Timed = m;
+    t.pg = now; if (this.echo) { t.pe = this.echo + (now - this.echoAt); this.echo = 0; }
+    try { this.inConn.send(JSON.stringify(t)); } catch { /* the line's gone */ }
   }
-  stop() { this.stopped = true; this.conn?.close(); this.peer?.destroy(); this.conn = null; this.peer = null; }
+  sendCtl(m: CtlMsg) { if (this.conn?.open) sendText(this.conn, m); }
+  stop() { this.stopped = true; this.conn?.close(); this.inConn?.close(); this.peer?.destroy(); this.conn = null; this.inConn = null; this.peer = null; }
 }
